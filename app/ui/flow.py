@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QFrame,
     QLayout,
     QLayoutItem,
@@ -280,6 +281,48 @@ def min_height_for_width(layout: QLayout, width: int) -> int:
             heights.append(item.minimumSize().height())
     spacing = max(0, layout.spacing())
     return sum(heights) + spacing * max(0, len(heights) - 1) + m.top() + m.bottom()
+
+
+class SplitRow(QWidget):
+    """Два блока рядом при достаточной ширине и друг под другом в узком окне (с сохранением растяжения)."""
+
+    def __init__(self, first: QWidget, second: QWidget, breakpoint: int, stretch: tuple[int, int] = (3, 2),
+                 spacing: int = 14, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.breakpoint = breakpoint
+        self.box = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
+        self.box.setContentsMargins(0, 0, 0, 0)
+        self.box.setSpacing(max(MIN_SPACING, spacing))
+        # минимум задаёт minimumSizeHint(), а не layout: иначе горизонтальный минимум мешал бы сузить окно
+        self.box.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        self.box.addWidget(first, stretch[0])
+        self.box.addWidget(second, stretch[1])
+        self._fit(self.width())
+
+    @property
+    def side_by_side(self) -> bool:
+        return self.box.direction() == QBoxLayout.Direction.LeftToRight
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        """Ширина — как у вертикальной раскладки (в узком окне блоки встают друг под друга)."""
+        items = [self.box.itemAt(i) for i in range(self.box.count())]
+        mins = [item.minimumSize() for item in items]
+        width = max((m.width() for m in mins), default=0)
+        if self.side_by_side:
+            height = max((m.height() for m in mins), default=0)
+        else:
+            height = sum(m.height() for m in mins) + self.box.spacing() * max(0, len(mins) - 1)
+        return QSize(width, height)
+
+    def _fit(self, width: int) -> None:
+        direction = (QBoxLayout.Direction.LeftToRight if width >= self.breakpoint
+                     else QBoxLayout.Direction.TopToBottom)
+        if direction != self.box.direction():
+            self.box.setDirection(direction)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        self._fit(event.size().width())
+        super().resizeEvent(event)
 
 
 class PageScroll(QScrollArea):

@@ -1,17 +1,26 @@
-"""Раздел «Проверка IP»: ввод/импорт адресов, сводка, запуск, пауза, стоп, прогресс."""
+"""Раздел «Проверка IP»: ввод/импорт адресов, автоматический локальный анализ, сводка, запуск, пауза, стоп.
+
+Анализ выполняется в фоне через ANALYSIS_DELAY_MS после последнего изменения текста и не обращается к AbuseIPDB
+(только локальный разбор и кэш SQLite). Исходный текст не сохраняется на диск и меняется только по кнопке
+«Оставить только IP» (одно действие отмены — Ctrl+Z).
+"""
 
 from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+import shiboken6
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QListView,
     QListWidget,
     QMessageBox,
     QPlainTextEdit,
@@ -23,13 +32,16 @@ from PySide6.QtWidgets import (
 
 from app.database.repository import SessionStatus
 from app.parsers.file_import import FILE_DIALOG_FILTER, SUPPORTED_SUFFIXES
-from app.services.import_service import ImportSummary, summarize_files, summarize_text
-from app.ui.flow import FlowRow
+from app.services.import_service import FIELD_FILTERS, ImportSummary, Selection, summarize_files, summarize_text
+from app.ui.flow import FlowRow, SplitRow
+from app.ui.ip_preview import CHECK, LEGEND, MANUAL, InputHighlighter, IpPreviewModel
 from app.ui.state import AppState
 from app.ui.tasks import run_in_background
 from app.ui.widgets import accent, danger, page_header
 
 MAX_LOG_LINES = 300
+ANALYSIS_DELAY_MS = 300  # пауза после изменения текста перед автоматическим анализом
+SPLIT_BREAKPOINT = 820  # ширина, с которой список адресов стоит справа от поля ввода
 
 
 class IpInput(QPlainTextEdit):
@@ -41,8 +53,8 @@ class IpInput(QPlainTextEdit):
         self.setObjectName("IpInput")
         self.setAcceptDrops(True)
         self.setPlaceholderText(
-            "Вставьте IP-адреса, список или фрагмент журнала (IPv4, IPv6, адреса с портами).\n"
-            "Можно перетащить сюда файлы TXT, LOG, CSV или XLSX.\n\n"
+            "Вставьте IP-адреса, список или фрагмент журнала: Syslog, CEF, LEEF, JSON, XML, URL, письма с IOC\n"
+            "(в т.ч. 8[.]8[.]8[.]8). Адреса найдутся автоматически; можно перетащить файлы TXT, LOG, CSV, XLSX.\n\n"
             "Пример:\n185.220.101.1\n8.8.8.8:53\n[2606:4700:4700::1111]:443\n"
             "Dec 7 12:30:45 sshd[811]: Failed password for root from 45.33.32.156 port 22"
         )
@@ -84,14 +96,20 @@ class CheckPage(QWidget):
         super().__init__(parent)
         self.setObjectName("Page")
         self.state = state
-        self._summary: ImportSummary | None = None
-        self._summary_text: str | None = None
+        self._summary: ImportSummary | None = None  # последний анализ текста
+        self._gen = 0  # номер версии текста/настроек
+        self._summary_gen = -1  # версия, к которой относится _summary
+        self._analysis_running = False
+        self._after_analysis: list = []  # действия, ожидающие актуального анализа (запуск, копирование…)
+        self._manual: set[str] = set()  # исключённые пользователем адреса
         self._busy = False
+        self._debounce = QTimer(self, singleShot=True, interval=ANALYSIS_DELAY_MS, timeout=self._run_analysis)
         self._build()
         state.progress.connect(self._on_progress)
         state.log_message.connect(self.append_log)
         state.run_state_changed.connect(self._on_run_state)
-        state.settings_changed.connect(self._invalidate_summary)
+        state.settings_changed.connect(self._on_text_changed)  # кэш и параметры — анализ заново
+        state.themes.changed.connect(self._on_theme_changed)
         self.refresh_banner()
         self._update_buttons()
 
@@ -131,24 +149,67 @@ class CheckPage(QWidget):
         self.btn_import.clicked.connect(self._import_dialog)
         self.btn_clear = QPushButton("Очистить")
         self.btn_clear.clicked.connect(self._clear)
-        self.btn_analyze = QPushButton("Анализировать")
-        self.btn_analyze.clicked.connect(lambda: self._analyze())
+        self.btn_only_ips = QPushButton("Оставить только IP")
+        self.btn_only_ips.setToolTip("Заменить текст списком найденных адресов (Ctrl+Z — вернуть исходный текст)")
+        self.btn_only_ips.clicked.connect(self._only_ips)
+        self.btn_copy_ips = QPushButton("Копировать извлечённые IP")
+        self.btn_copy_ips.setToolTip("Скопировать в буфер обмена адреса, которые будут проверены")
+        self.btn_copy_ips.clicked.connect(self._copy_ips)
         for b in (self.btn_paste, self.btn_import, self.btn_clear):
             toolbar.add(b)
         toolbar.add_stretch(1)
-        toolbar.add(self.btn_analyze)
+        toolbar.add(self.btn_only_ips)
+        toolbar.add(self.btn_copy_ips)
         root.addWidget(toolbar)
 
         self.input = IpInput()
+        self.input.setMinimumHeight(140)
         self.input.files_dropped.connect(self._import_files)
-        self.input.textChanged.connect(self._invalidate_summary)
-        root.addWidget(self.input, 3)
+        self.input.textChanged.connect(self._on_text_changed)
+        self.highlighter = InputHighlighter(self.input)
+
+        preview = QFrame()
+        preview.setObjectName("Summary")
+        pl = QVBoxLayout(preview)
+        pl.setContentsMargins(12, 10, 12, 10)
+        pl.setSpacing(8)
+        head = FlowRow(h_spacing=10)
+        title = QLabel("Извлечённые адреса")
+        title.setObjectName("SubTitle")
+        self.field_filter = QComboBox()
+        for key, label in FIELD_FILTERS.items():
+            self.field_filter.addItem(label, key)
+        self.field_filter.setToolTip("Только адреса из явно названных полей журнала: Source IP, src_ip, src, "
+                                     "srcip, source.ip, Destination IP, dst_ip, dst… Направление не угадывается.")
+        self.field_filter.currentIndexChanged.connect(lambda _i: self._refresh_view())
+        self.btn_include_all = QPushButton("Вернуть исключённые")
+        self.btn_include_all.setToolTip("Снова включить в проверку адреса, исключённые вручную")
+        self.btn_include_all.clicked.connect(self._include_all)
+        head.add(title, 1)
+        head.add(self.field_filter)
+        head.add(self.btn_include_all)
+        pl.addWidget(head)
+        self.preview_model = IpPreviewModel(self)
+        self.preview_model.toggled.connect(self._on_toggled)
+        self.preview = QListView()
+        self.preview.setObjectName("IpPreview")
+        self.preview.setModel(self.preview_model)
+        self.preview.setUniformItemSizes(True)
+        self.preview.setMinimumHeight(120)
+        pl.addWidget(self.preview, 1)
+        self.legend = QLabel(LEGEND)
+        self.legend.setObjectName("Muted")
+        self.legend.setWordWrap(True)
+        pl.addWidget(self.legend)
+        preview.setMinimumWidth(260)
+        self.split = SplitRow(self.input, preview, SPLIT_BREAKPOINT)
+        root.addWidget(self.split, 3)
 
         self.summary_box = QFrame()
         self.summary_box.setObjectName("Summary")
         sl = QVBoxLayout(self.summary_box)
         sl.setContentsMargins(14, 10, 14, 10)
-        self.summary_label = QLabel("Нажмите «Анализировать» или «Запустить», чтобы увидеть сводку по адресам.")
+        self.summary_label = QLabel("Вставьте текст — адреса будут найдены автоматически.")
         self.summary_label.setWordWrap(True)
         self.summary_details = QLabel()
         self.summary_details.setObjectName("Muted")
@@ -229,6 +290,7 @@ class CheckPage(QWidget):
         cursor.insertText(text)
 
     def _clear(self) -> None:
+        self._manual.clear()
         self.input.clear()
 
     def _import_dialog(self) -> None:
@@ -252,62 +314,176 @@ class CheckPage(QWidget):
             for err in summary.file_errors:
                 self.append_log("Ошибка импорта: " + err)
             ips = summary.extraction.unique
+            self.append_log("Файлы: " + summary.describe())
             if not ips:
-                self._show_summary(summary)
                 self.append_log("В файлах не найдено глобальных IP-адресов")
                 return
             existing = self.input.toPlainText().strip()
             self.input.setPlainText((existing + "\n" if existing else "") + "\n".join(ips))
             self.append_log(f"Импортировано из файлов: {len(ips)} уникальных глобальных адрес(ов)")
-            self._show_summary(summary, from_files=True)
 
         run_in_background(job, done, self._on_task_error)
 
-    def _invalidate_summary(self) -> None:
-        self._summary = None
-        self._summary_text = None
+    # ---------- автоматический анализ (локально, без запросов к API) ----------
+    def _on_text_changed(self) -> None:
+        self._gen += 1
+        self._debounce.start()
 
-    # ---------- анализ и запуск ----------
-    def _analyze(self, then_start: bool = False) -> None:
-        text = self.input.toPlainText()
+    @property
+    def analysis_ready(self) -> bool:
+        """Сводка соответствует текущему тексту и настройкам."""
+        return self._summary_gen == self._gen and not self._analysis_running
+
+    def _run_analysis(self) -> None:
+        self._debounce.stop()
+        if self.state.closed:
+            return  # приложение закрывается
+        if self._analysis_running:
+            return  # по завершении текущего анализа будет запущен новый
+        gen, text = self._gen, self.input.toPlainText()
         if not text.strip():
-            self.summary_label.setText("Поле ввода пустое: вставьте адреса или импортируйте файл.")
-            self.summary_details.clear()
+            self._apply_summary(None, gen)
             return
         s = self.state.settings
-        self._set_busy(True, "Анализ адресов…")
+        self._analysis_running = True
+        self.summary_label.setText("Анализ текста…")
 
         def job():
             return summarize_text(text, self.state.db_path, max_age_days=s.max_age_days, verbose=s.verbose,
                                   ttl_hours=s.cache_ttl_hours, use_cache=not s.demo_mode)
 
         def done(summary: ImportSummary):
-            self._set_busy(False)
-            self._summary, self._summary_text = summary, text
-            self._show_summary(summary)
-            if then_start:
-                self._create_and_start(summary)
+            if self.state.closed or not shiboken6.isValid(self.preview):
+                return  # окно или приложение закрыто, пока шёл анализ
+            self._analysis_running = False
+            self._apply_summary(summary, gen)
+            if gen != self._gen and (self._after_analysis or not self._debounce.isActive()):
+                self._run_analysis()  # текст изменился во время анализа
 
-        run_in_background(job, done, self._on_task_error)
+        def failed(message: str):
+            if self.state.closed or not shiboken6.isValid(self.preview):
+                return
+            self._analysis_running = False
+            self._after_analysis.clear()
+            self._on_task_error(message)
 
-    def _show_summary(self, summary: ImportSummary, from_files: bool = False) -> None:
-        prefix = "Файлы: " if from_files else ""
-        self.summary_label.setText(prefix + summary.describe())
+        run_in_background(job, done, failed)
+
+    def _apply_summary(self, summary: ImportSummary | None, gen: int) -> None:
+        if gen != self._gen:
+            return  # результат для устаревшего текста
+        self._summary, self._summary_gen = summary, gen
+        self._refresh_view()
+        actions, self._after_analysis = self._after_analysis, []
+        for action in actions:
+            action()
+
+    def _with_analysis(self, action) -> None:
+        """Выполняет действие с актуальной сводкой (при необходимости — сразу после анализа)."""
+        if self.analysis_ready:
+            action()
+            return
+        self._after_analysis.append(action)
+        if not self._analysis_running:
+            self._run_analysis()
+
+    def _field_filter(self) -> str:
+        return self.field_filter.currentData() or "all"
+
+    def selection(self) -> Selection | None:
+        if self._summary is None:
+            return None
+        return self._summary.select(self._field_filter(), self._manual)
+
+    def _refresh_view(self) -> None:
+        bar = self.preview.verticalScrollBar()
+        scroll = bar.value()
+        status = self.preview_model.set_summary(self._summary, self._field_filter(), self._manual)
+        bar.setValue(scroll)
+        self.highlighter.set_status(status)
+        self._update_counters()
+
+    def _on_toggled(self, ip: str, include: bool) -> None:
+        if include:
+            self._manual.discard(ip)
+        else:
+            self._manual.add(ip)
+        self.highlighter.status[ip] = CHECK if include else MANUAL
+        self.highlighter.schedule()
+        self._update_counters()
+
+    def _include_all(self) -> None:
+        if self._manual:
+            self._manual.clear()
+            self._refresh_view()
+
+    def _on_theme_changed(self, _theme) -> None:
+        self.highlighter.restyle()
+        self.preview.viewport().update()
+
+    def _update_counters(self) -> None:
+        summary, sel = self._summary, self.selection()
+        self.btn_include_all.setEnabled(bool(self._manual))
+        if summary is None or sel is None:
+            self.summary_label.setText("Поле ввода пустое: вставьте адреса, журнал или импортируйте файл."
+                                       if not self.input.toPlainText().strip() else "IP-адреса не найдены.")
+            self.summary_details.clear()
+            return
+        ex = summary.extraction
+        self.summary_label.setText(summary.describe(sel))
         details = []
-        if summary.exclusion_details():
-            details.append("Исключены: " + summary.exclusion_details())
-        if summary.extraction.invalid_samples:
-            details.append("Некорректные (примеры): " + ", ".join(summary.extraction.invalid_samples[:8]))
-        if summary.extraction.duplicates:
-            details.append(f"Дубликатов удалено: {summary.extraction.duplicates}")
+        if exclusions := summary.exclusion_details(sel):
+            details.append("Исключены: " + exclusions)
+        if ex.invalid_samples:
+            details.append("Некорректные (примеры): " + ", ".join(ex.invalid_samples[:8]))
+        if ex.duplicates:
+            details.append(f"Дубликатов удалено: {ex.duplicates}")
+        if ex.defanged:
+            details.append(f"Обезвреженных записей (8[.]8[.]8[.]8): {ex.defanged}")
+        if self._field_filter() != "all" and not ex.directions:
+            details.append("В тексте нет явно названных полей Source/Destination — фильтр по полю не находит адресов.")
+        demo = self.state.settings.demo_mode
+        usage = (f"Ожидаемый расход лимита API: {sel.to_request} запрос(ов)"
+                 + (" — демо-режим, лимит не расходуется." if demo else ". Запросы отправляются только после "
+                    "запуска проверки."))
+        details.append(usage)
         rate = self.state.rate_state()
-        if not self.state.settings.demo_mode and rate.remaining is not None and summary.to_request > rate.remaining:
+        if not demo and rate.remaining is not None and sel.to_request > rate.remaining:
             details.append(
-                f"Внимание: к запросу {summary.to_request}, а остаток дневного лимита {rate.remaining}. "
+                f"Внимание: к запросу {sel.to_request}, а остаток дневного лимита {rate.remaining}. "
                 "Проверка остановится при исчерпании лимита; очередь сохранится."
             )
         self.summary_details.setText("\n".join(details))
 
+    # ---------- действия со списком ----------
+    def _only_ips(self) -> None:
+        self._with_analysis(self._only_ips_now)
+
+    def _only_ips_now(self) -> None:
+        summary = self._summary
+        keep = [ip for ip in summary.extraction.unique if summary.passes(ip, self._field_filter())] if summary else []
+        if not keep:
+            self.status_label.setText("Нет адресов, которые можно оставить: текст не изменён.")
+            return
+        cursor = QTextCursor(self.input.document())
+        cursor.beginEditBlock()  # одно действие: Ctrl+Z возвращает исходный текст
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.insertText("\n".join(keep))
+        cursor.endEditBlock()
+        self.append_log(f"В поле оставлены только IP-адреса ({len(keep)}). Исходный текст — Ctrl+Z.")
+
+    def _copy_ips(self) -> None:
+        self._with_analysis(self._copy_ips_now)
+
+    def _copy_ips_now(self) -> None:
+        sel = self.selection()
+        if not sel or not sel.ips:
+            self.status_label.setText("Нет адресов для копирования.")
+            return
+        QApplication.clipboard().setText("\n".join(sel.ips))
+        self.status_label.setText(f"Скопировано адресов: {len(sel.ips)}")
+
+    # ---------- запуск ----------
     def _start_from_shortcut(self) -> None:
         if self.btn_start.isEnabled():
             self._start()
@@ -315,20 +491,20 @@ class CheckPage(QWidget):
     def _start(self) -> None:
         if self.state.is_running:
             return
-        text = self.input.toPlainText()
-        if self._summary is not None and self._summary_text == text:
-            self._create_and_start(self._summary)
-        else:
-            self._analyze(then_start=True)
+        self._with_analysis(self._start_now)
 
-    def _create_and_start(self, summary: ImportSummary) -> None:
-        ips = summary.extraction.unique
-        if not ips:
-            QMessageBox.information(self, "Нет адресов", "Не найдено ни одного глобального IP-адреса для проверки.")
+    def _start_now(self) -> None:
+        if self.state.is_running:
+            return
+        sel = self.selection()
+        if not sel or not sel.ips:
+            reason = ("Все найденные адреса исключены вручную или фильтром полей."
+                      if sel and (sel.user_excluded or sel.filtered)
+                      else "Не найдено ни одного глобального IP-адреса для проверки.")
+            QMessageBox.information(self, "Нет адресов", reason)
             return
         stamp = datetime.now().strftime("%d.%m.%Y %H:%M")
-        name = f"{stamp} — {len(ips)} IP"
-        session_id = self.state.create_session(ips, name)
+        session_id = self.state.create_session(sel.ips, f"{stamp} — {len(sel.ips)} IP")
         self.start_session(session_id)
 
     def start_session(self, session_id: int) -> None:
@@ -373,7 +549,6 @@ class CheckPage(QWidget):
                         and (info := self.state.repo.get_session(self.state.current_session_id)) is not None
                         and info.pending > 0)
         self.btn_start.setEnabled(not running and not self._busy)
-        self.btn_analyze.setEnabled(not self._busy)
         self.btn_import.setEnabled(not self._busy)
         self.btn_pause.setEnabled(running and not paused)
         self.btn_resume.setEnabled(paused or bool(can_continue))

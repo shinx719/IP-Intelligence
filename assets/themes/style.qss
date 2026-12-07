@@ -81,6 +81,9 @@ QTabBar::tab:selected { color: @accent; border-bottom: 2px solid @accent; font-w
 QTabBar::tab:hover { color: @text; }
 
 QListWidget { background: @surface; border: 1px solid @border; border-radius: @radius; font-family: "Cascadia Mono", "Consolas"; font-size: @fs_small; }
+QListView#IpPreview { background: @surface; border: 1px solid @border; border-radius: @radius; font-family: "Cascadia Mono", "Consolas"; font-size: @fs_small; }
+QListView#IpPreview::item { padding: @pad_item; }
+QListView#IpPreview::item:selected { background: @selection; color: @selection_text; }
 QListWidget#ThemeList { font-family: "@font_family", "Segoe UI"; font-size: @fs_base; }
 QListWidget::item { padding: @pad_item; }
 QListWidget::item:selected { background: @selection; color: @selection_text; }

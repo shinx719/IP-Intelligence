@@ -5,14 +5,21 @@
   IPv4-mapped IPv6 (::ffff:1.2.3.4) приводится к IPv4.
 * Дубликаты удаляются с сохранением порядка первого появления.
 * Неглобальные/специальные адреса исключаются с указанием причины.
+* Обезвреженные IOC (8[.]8[.]8[.]8, 8(.)8(.)8(.)8, 8{.}8…, 8[dot]8…) распознаются; позиции вхождений
+  (`iter_occurrences`) указываются в исходном тексте — для подсветки.
+* Для каждого адреса запоминается явно указанное поле источника/назначения (`app/parsers/log_fields.py`).
 """
 
 from __future__ import annotations
 
 import ipaddress
 import re
+from bisect import bisect_right
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+
+from app.parsers.log_fields import field_direction
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -22,6 +29,9 @@ _IPV4_RE = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)(?![\w])")
 _IPV6_RE = re.compile(
     r"(?<![\w:.])((?:[0-9A-Fa-f]{0,4}:){2,7}(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9A-Fa-f]{1,4})?)(?:%[\w.-]+)?(?![\w:]|\.\d)"
 )
+
+# обезвреженная точка в IOC: [.] (.) {.} [dot] (dot)
+_DEFANG_RE = re.compile(r"\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)", re.IGNORECASE)
 
 EXCLUSION_REASONS = {
     "private": "Частные (RFC 1918 / ULA)",
@@ -51,6 +61,8 @@ class ExtractionResult:
     excluded_ips: list[str] = field(default_factory=list)
     invalid_count: int = 0
     invalid_samples: list[str] = field(default_factory=list)
+    defanged: int = 0  # вхождений в обезвреженной записи (8[.]8[.]8[.]8)
+    directions: dict[str, set[str]] = field(default_factory=dict)  # адрес -> {"src", "dst"} по явным полям
 
     @property
     def excluded_count(self) -> int:
@@ -102,15 +114,48 @@ def _looks_like_ipv6(candidate: str) -> bool:
     return "::" in candidate or candidate.count(":") == 7
 
 
-def extract_ips(text: str, max_invalid_samples: int = 20) -> ExtractionResult:
-    result = ExtractionResult()
-    seen: set[str] = set()
-    excluded_seen: set[str] = set()
-    matches: list[tuple[int, str, bool]] = []  # (позиция, текст, ipv6?)
+@dataclass(slots=True)
+class Occurrence:
+    """Вхождение адреса: позиции [start, end) в исходном тексте, нормализованный адрес или None (некорректный)."""
 
-    for m in _IPV4_RE.finditer(text):
+    start: int
+    end: int
+    candidate: str
+    ip: str | None
+    defanged: bool
+
+
+def refang(text: str) -> tuple[str, list[int], list[int]]:
+    """Заменяет обезвреженные точки на «.». Возвращает текст и таблицу сдвигов для пересчёта позиций."""
+    marks: list[int] = []  # позиции в новом тексте, после которых сдвиг увеличивается
+    shifts: list[int] = []  # накопленный сдвиг (исходный − новый)
+    parts: list[str] = []
+    last = removed = 0
+    for m in _DEFANG_RE.finditer(text):
+        parts.append(text[last:m.start()])
+        parts.append(".")
+        removed += len(m.group(0)) - 1
+        marks.append(m.start() - (removed - (len(m.group(0)) - 1)) + 1)
+        shifts.append(removed)
+        last = m.end()
+    if not marks:
+        return text, marks, shifts
+    parts.append(text[last:])
+    return "".join(parts), marks, shifts
+
+
+def _original(pos: int, marks: list[int], shifts: list[int]) -> int:
+    i = bisect_right(marks, pos)
+    return pos + (shifts[i - 1] if i else 0)
+
+
+def iter_occurrences(text: str) -> Iterator[Occurrence]:
+    """Все вхождения IP-адресов (и некорректных кандидатов) в порядке появления."""
+    norm, marks, shifts = refang(text)
+    matches: list[tuple[int, str, bool]] = []  # (позиция, текст, ipv6?)
+    for m in _IPV4_RE.finditer(norm):
         matches.append((m.start(1), m.group(1), False))
-    for m in _IPV6_RE.finditer(text):
+    for m in _IPV6_RE.finditer(norm):
         matches.append((m.start(1), m.group(0), True))
     matches.sort(key=lambda item: item[0])
 
@@ -122,22 +167,42 @@ def extract_ips(text: str, max_invalid_samples: int = 20) -> ExtractionResult:
             if "." in tail:
                 v4_spans_inside_v6.add(pos + tail.rfind(":") + 1)
 
+    known: dict[str, str | None] = {}  # в журналах адреса повторяются: разбор ipaddress — один раз
     for pos, candidate, is_v6 in matches:
         if not is_v6 and pos in v4_spans_inside_v6:
             continue
-        addr = normalize(candidate)
-        if addr is None:
-            if not is_v6 or _looks_like_ipv6(candidate.split("%", 1)[0]):
-                result.invalid_count += 1
-                if len(result.invalid_samples) < max_invalid_samples:
-                    result.invalid_samples.append(candidate[:64])
+        if candidate in known:
+            ip = known[candidate]
+        else:
+            addr = normalize(candidate)
+            ip = known[candidate] = None if addr is None else str(addr)
+        if ip is None and is_v6 and not _looks_like_ipv6(candidate.split("%", 1)[0]):
+            continue  # время, MAC-адрес и т.п. — не адрес и не «некорректный адрес»
+        start = _original(pos, marks, shifts) if marks else pos
+        end = _original(pos + len(candidate) - 1, marks, shifts) + 1 if marks else pos + len(candidate)
+        yield Occurrence(start, end, candidate, ip, end - start != len(candidate))
+
+
+def extract_ips(text: str, max_invalid_samples: int = 20) -> ExtractionResult:
+    result = ExtractionResult()
+    seen: set[str] = set()
+    excluded_seen: set[str] = set()
+    for occ in iter_occurrences(text):
+        if occ.ip is None:
+            result.invalid_count += 1
+            if len(result.invalid_samples) < max_invalid_samples:
+                result.invalid_samples.append(text[occ.start:occ.end][:64])
             continue
         result.total_found += 1
-        key = str(addr)
+        result.defanged += occ.defanged
+        key = occ.ip
+        direction = field_direction(text, occ.start)
+        if direction:
+            result.directions.setdefault(key, set()).add(direction)
         if key in seen or key in excluded_seen:
             result.duplicates += 1
             continue
-        reason = classify(addr)
+        reason = classify(ipaddress.ip_address(key))
         if reason:
             excluded_seen.add(key)
             result.excluded[reason] += 1
@@ -157,6 +222,9 @@ def merge(results: list[ExtractionResult]) -> ExtractionResult:
         merged.total_found += res.total_found
         merged.duplicates += res.duplicates
         merged.invalid_count += res.invalid_count
+        merged.defanged += res.defanged
+        for ip, dirs in res.directions.items():
+            merged.directions.setdefault(ip, set()).update(dirs)
         merged.invalid_samples.extend(res.invalid_samples[: max(0, 20 - len(merged.invalid_samples))])
         for ip in res.unique:
             if ip in seen:

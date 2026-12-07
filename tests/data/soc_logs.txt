@@ -1,0 +1,20 @@
+# Обезличенные фрагменты журналов SOC (синтетические: адреса — публичные резолверы, выходные узлы Tor,
+# частные сети и документационные диапазоны; имена хостов и учётных записей вымышлены).
+Dec  7 12:30:45 web01 sshd[811]: Failed password for invalid user admin from 45.33.32.156 port 51234 ssh2
+<34>1 2026-12-07T12:30:46.003Z fw01 kernel - - [meta sequenceId="1"] [UFW BLOCK] IN=eth0 OUT= MAC=00:15:5d:01:02:03:00:15:5d:0a:0b:0c:08:00 SRC=185.220.101.34 DST=10.0.0.5 LEN=60 PROTO=TCP SPT=443 DPT=22
+CEF:0|Fortinet|FortiGate|7.2.5|0001|traffic:forward deny|5|src=185.220.101.45 dst=10.1.2.3 spt=51515 dpt=443 sourceTranslatedAddress=91.198.174.192 deviceExternalId=FG100XXXX
+LEEF:2.0|IBM|QRadar|7.5|Login Failure|^|src=45.33.32.157^dst=10.0.0.10^srcPort=1234^usrName=user0042
+date=2026-12-07 time=12:30:47 devname="fw-edge" srcip=185.220.101.2 srcport=4444 dstip=8.8.8.8 dstport=53 action="deny"
+{"@timestamp":"2026-12-07T12:30:48Z","source":{"ip":"185.220.101.3","port":5555},"destination":{"ip":"1.1.1.1","port":443},"event":{"action":"denied"}}
+{"timestamp":"2026-12-07T12:30:49.000+0000","event_type":"alert","src_ip":"2a0b:f4c2::1","src_port":4444,"dest_ip":"10.0.0.20","dest_port":80,"alert":{"signature":"ET SCAN Suspicious inbound"}}
+<Event><System><EventID>5156</EventID></System><EventData><Data Name="SourceAddress">10.0.0.30</Data><Data Name="DestAddress">104.16.249.249</Data></EventData></Event>
+<Event><System><EventID>4625</EventID></System><EventData><Data Name="TargetUserName">user0042</Data><Data Name="IpAddress">185.220.101.5</Data></EventData></Event>
+An account failed to log on. Source Network Address:	45.33.32.158	Source Port:	50123
+185.220.101.6 - - [07/Dec/2026:12:30:50 +0000] "GET /wp-login.php?redirect=http://8.8.4.4/ HTTP/1.1" 404 153 "-" "curl/8.0"
+https://portal.example.local/api/flows?src=185.220.101.7&dst=9.9.9.9&limit=50
+IOC: hxxps://185[.]220[.]101[.]8:8443/payload, C2 45(.)33(.)32(.)159, backup 77.88.8.8
+%ASA-4-106023: Deny tcp src outside:185.220.101.9/4444 dst inside:10.0.0.40/22 by access-group "outside_in"
+1,2026/12/07 12:30:51,0123456789,TRAFFIC,end,2561,2026/12/07 12:30:51,185.220.101.10,10.0.0.50,0.0.0.0,0.0.0.0,allow-web
+<Alert><Source><Ip>185.220.101.11</Ip></Source><Target><Ip>10.0.0.60</Ip></Target><src_ip>185.220.101.12</src_ip></Alert>
+Ticket #4711: Source IP: 185.220.101.13, Destination IP: 172.16.0.5, Reporter IP: 198.51.100.7
+{"rule":"impossible travel","src_ips":["185.220.101.14", "185.220.101.15"],"user":"user0042"}

@@ -110,7 +110,7 @@ def test_spacing_at_least_8px(qtbot, size):
              win.results_page.btn_reset]),
         (1, [win.results_page.btn_copy, win.results_page.btn_columns, win.results_page.btn_export]),
         (0, [win.check_page.btn_paste, win.check_page.btn_import, win.check_page.btn_clear,
-             win.check_page.btn_analyze]),
+             win.check_page.btn_only_ips, win.check_page.btn_copy_ips]),
         (0, [win.check_page.btn_start, win.check_page.btn_pause, win.check_page.btn_resume,
              win.check_page.btn_stop, win.check_page.progress, win.check_page.counter]),
         (3, [win.history_page.btn_open, win.history_page.btn_continue, win.history_page.btn_recheck,

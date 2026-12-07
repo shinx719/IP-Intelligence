@@ -29,10 +29,10 @@ uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt
 | `app/core` | модель `IPResult`, нормализация ответа API, колонки, шкала риска, справочники, настройки, пути, журнал, темы (`themes.py`: design tokens, схема JSON, проверка, хранилище) |
 | `app/api` | клиент AbuseIPDB (aiohttp), разбор заголовков лимита, ошибки, демо-клиент |
 | `app/database` | SQLite: схема/миграции, репозиторий (сессии, очередь, кэш, состояние лимита) |
-| `app/parsers` | извлечение IP из текста/логов, чтение TXT/CSV/XLSX |
+| `app/parsers` | извлечение IP из текста/логов (в т.ч. обезвреженных IOC, позиции для подсветки), поля Source/Destination (`log_fields.py`), чтение TXT/CSV/XLSX |
 | `app/services` | движок проверки (asyncio), хранение ключа (keyring), сводка импорта, статистика, самодиагностика |
 | `app/exporters` | XLSX, CSV (UTF-8 BOM), JSON, TXT |
-| `app/ui` | окно, разделы, модель таблицы, рабочий поток, применение тем (`theme.py`), редактор «Оформление» (`appearance.py`) |
+| `app/ui` | окно, разделы, подсветка и список адресов ввода (`ip_preview.py`), модель таблицы, рабочий поток, применение тем (`theme.py`), редактор «Оформление» (`appearance.py`) |
 | `assets/` | флаги (PNG, flag-icons MIT), иконка, шаблон стилей `themes/style.qss` (только @токены, без цветов) |
 | `scripts/` | `render_flags.py`, `make_icon.py` |
 | `tests/` | pytest + pytest-qt, mock AbuseIPDB (`tests/mock_api.py`) |
@@ -44,6 +44,8 @@ uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt
 ## Правила
 - Не обходить лимиты AbuseIPDB, не парсить сайт, не отправлять жалобы и не блокировать IP.
 - Никогда не записывать ключ в файлы, БД, журналы, экспорт; данные API — недоверенный ввод.
+- Исходный текст из поля ввода (журналы клиента) не сохраняется на диск и не попадает в журнал приложения;
+  в БД записываются только IP-адреса запущенной проверки (проверяется тестом).
 - Цвета, шрифт, отступы и радиусы интерфейса — только через design tokens (`app/core/themes.py` → `app/ui/theme.py`
   `token()`/`qcolor()`); жёстко заданные цвета в `app/ui` и `style.qss` запрещены (проверяется тестом).
 - После значимого этапа обновлять `CHECKPOINT.md` и `CHANGELOG.md`.

@@ -1,6 +1,6 @@
 # CHECKPOINT
 
-**Версия:** 1.3.0 · **Дата:** 2026-12-07 · **Статус:** система тем и редактор «Оформление» готовы, интерфейс утверждён владельцем, релиз v1.3.0 опубликован.
+**Версия:** 1.4.0 · **Дата:** 2026-12-07 · **Статус:** ввод IP для SOC-аналитика готов, релиз v1.4.0 опубликован.
 
 ## Выполнено
 - Архитектура и SSOT-документация (`docs/`).
@@ -14,10 +14,15 @@
 - 1.3.0: система тем (design tokens, 8 встроенных тем + «Системная»), редактор «Настройки → Оформление»,
   пользовательские темы, импорт/экспорт JSON, проверка WCAG, подписи уровня риска; 87 новых тестов
   (`tests/test_themes.py`), аудит компоновки охватывает вкладку «Оформление»; всего 213 автотестов.
+- 1.4.0: ввод IP для SOC-аналитика — автоматический локальный анализ (debounce 300 мс, в фоне), подсветка
+  адресов в исходном тексте, предпросмотр уникальных адресов с ручным исключением, «Оставить только IP» (с Ctrl+Z),
+  «Копировать извлечённые IP», обезвреженные IOC `[.]`/`(.)`, фильтр по явно указанным полям Source/Destination,
+  счётчики (найдено/уникальных/исключено/некорректных/в кэше/запросов к API); 59 новых тестов
+  (`tests/test_ioc_input.py`, корпус `tests/data/soc_logs.txt`); всего 272 автотеста.
 - Сборка `dist\IP-Intelligence.exe` (onefile, ~48 МБ) и проверка EXE.
 
 ## Результаты тестирования
-Команда: `.\build.ps1` (pytest + PyInstaller) → **213 passed** за 5 мин 37 с, EXE 48,0 МБ,
+1.3.0: `.\build.ps1` (pytest + PyInstaller) → **213 passed** за 5 мин 37 с, EXE 48,0 МБ,
 SHA-256 `AC61563BFAF1244F094C5A648E19789970BC0F6FECE027F13B8ADE183CAE2092`. Lint: `uvx ruff@latest check app tests main.py scripts --select F,E9,B --ignore B008,B905 --line-length 120` → без замечаний.
 
 | Требование раздела 11 | Как проверено |
@@ -67,6 +72,16 @@ SHA-256 `AC61563BFAF1244F094C5A648E19789970BC0F6FECE027F13B8ADE183CAE2092`. Lint
 | Толщина скроллбаров 4/12 px при неизменном hitbox 20/24 px, анимации выключены | `test_themes::test_scrollbar_visual_thickness_keeps_hitbox` |
 | «Системная» тема следует Windows; контраст WCAG встроенных тем; нет жёстко заданных цветов в `app/ui` и QSS | `test_themes::test_system_theme_follows_windows`, `test_builtin_themes_complete_and_readable`, `test_hardcoded_colors_removed_from_ui_sources` |
 | Темы при масштабе 100/125/150 % | контактные листы 9 тем × 6 разделов (1366×768 физ.), аудит компоновки без замечаний; `test_responsive::test_windows_scaling_layout` |
+| SOC-ввод: обезвреженные IOC `8[.]8[.]8[.]8`, `8(.)8(.)8(.)8`, `[dot]`; позиции в исходном тексте | `test_ioc_input::test_defanged_iocs_positions_in_source_text`, `test_defanged_extraction_and_counts` |
+| Форматы обезличенных журналов: syslog/sshd, RFC 5424, CEF, LEEF, FortiGate, ECS JSON, Suricata EVE (IPv6), Windows XML/текст 4625/5156, nginx, URL, Cisco ASA, PAN-OS CSV, тикет, письмо с IOC | `test_ioc_input::test_soc_log_formats_extracted` (корпус `tests/data/soc_logs.txt`) |
+| Направление только из явно указанных полей (src/dst, Source IP, source.ip, `<Source><Ip>`, `src outside:` …), без угадывания | `test_ioc_input::test_soc_log_directions_are_explicit_only`, `test_key_direction`, `test_field_direction_contexts` |
+| Фильтр по полю, ручное исключение, кэш, ожидаемый расход API | `test_ioc_input::test_selection_filter_exclusions_and_cache`, `test_exclusion_filter_and_start_use_selected_addresses` |
+| Автоанализ с debounce не обращается к API (клиенты подменены на падающие) | `test_ioc_input::test_auto_analysis_is_debounced_and_local` |
+| Подсветка различает состояния не только цветом; смена темы перекрашивает | `test_ioc_input::test_highlighting_marks_states_not_only_by_color` |
+| Исходный текст меняется только по «Оставить только IP», Ctrl+Z возвращает; копирование | `test_ioc_input::test_keep_only_ips_is_explicit_and_undoable`, `test_copy_extracted_ips`, `test_empty_and_fully_excluded_input` |
+| Большие объёмы без зависания | `test_ioc_input::test_large_log_extraction_is_linear`, `test_large_paste_keeps_ui_responsive` (макс. пауза цикла событий < 0,5 с, обновление подсветки < 0,2 с) |
+| Исходные журналы не попадают на диск | `test_ioc_input::test_source_logs_are_not_written_to_disk` (маркер ищется побайтово во всех файлах папки данных) |
+| Компоновка раздела ввода 1366/1024/640, светлая и Dracula; анализ после закрытия приложения | `test_ioc_input::test_check_page_layout_with_logs`, `test_analysis_finishing_after_shutdown_is_ignored`; аудит `test_responsive` |
 | Демо-режим без ключа | `test_engine::test_demo_mode_no_cache_no_rate_state`, `test_ui::test_full_demo_run_results_and_filters` |
 
 Проверка EXE (`dist\IP-Intelligence.exe`):
@@ -76,6 +91,12 @@ SHA-256 `AC61563BFAF1244F094C5A648E19789970BC0F6FECE027F13B8ADE183CAE2092`. Lint
 - Запуск GUI с отдельной папкой данных: окно «IP Intelligence — AbuseIPDB Bulk Checker» открывается, корректно
   закрывается (`Завершение работы` в журнале), создаются БД, журнал и папка `themes`. (1.3.0: `--selftest` →
   `all_ok: true`, `version: 1.3.0`.)
+
+1.4.0: `.\build.ps1` → **272 passed** за 6 мин 39 с, EXE 48,0 МБ,
+SHA-256 `A2F0DE8CC851A9738611CD977D63EC7C7F8305105DE6DF9A5B617E07CB9A3DE5`; `--selftest` → `all_ok: true`,
+`version: 1.4.0`, `frozen: true`; lint (та же команда ruff) → без замечаний. Замеры offscreen на машине разработки:
+2,5 МБ текста — анализ 1,6 с, макс. пауза интерфейса 42 мс; 12,7 МБ (216 тыс. адресов) — анализ 6–7 с,
+макс. пауза 75 мс; обновление подсветки 4–7 мс.
 
 ## Не проверено / ограничения
 - **Реальный ключ AbuseIPDB не использовался** (его нет в среде разработки). Контракт запроса сверен с
@@ -95,12 +116,17 @@ SHA-256 `AC61563BFAF1244F094C5A648E19789970BC0F6FECE027F13B8ADE183CAE2092`. Lint
   offscreen на машине разработки). Проверка IP идёт в отдельном потоке и не прерывается; живая правка в редакторе
   применяется ко всему окну после паузы 300 мс, образец редактора обновляется мгновенно.
 - Шрифт «Segoe UI Variable Text» (по умолчанию в темах) есть в Windows 11; в Windows 10 используется Segoe UI.
+- SOC-ввод: направление определяется только по имени поля непосредственно перед адресом (ключ JSON/XML, `src=`,
+  `Source IP:`); позиционные форматы без имён полей (PAN-OS CSV, строка nginx) остаются «без направления» и при
+  включённом фильтре Source/Destination не проверяются. Подсвечивается видимая часть текста (до 4000 адресов
+  на экран). Анализ очень больших вставок (десятки МБ) занимает секунды — интерфейс отзывчив, кнопки дожидаются
+  результата. Исходный текст хранится только в памяти; в журнал пишется лишь сводка счётчиков.
 - Значки навигации используют системный шрифт Segoe Fluent Icons / Segoe MDL2 Assets (есть в Windows 10/11).
 
 ## Принятые архитектурные решения
-См. `ARCHITECTURE.md`, таблица «Ключевые решения» (D1–D14), раздел «Темы оформления».
+См. `ARCHITECTURE.md`, таблица «Ключевые решения» (D1–D16), разделы «Темы оформления» и «Ввод для SOC».
 
 ## Следующие действия
 1. Проверка с реальным ключом: «Проверить ключ», затем 10–20 IP; сверить значения с сайтом AbuseIPDB.
 2. По результатам — при необходимости скорректировать отображение лимита (наличие заголовков на 200).
-3. Отдельная задача: подпись EXE через SignPath (`ROADMAP.md`); затем кандидаты v1.4.
+3. Отдельная задача: подпись EXE через SignPath (`ROADMAP.md`); затем кандидаты v1.5.
