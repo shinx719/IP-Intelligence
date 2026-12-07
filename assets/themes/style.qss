@@ -1,0 +1,74 @@
+/* Шаблон стилей: @имя заменяется значением из dark.json / light.json */
+* { font-family: "Segoe UI Variable Text", "Segoe UI"; font-size: 10pt; color: @text; }
+QMainWindow, QWidget#Root { background: @bg; }
+QWidget#Page { background: @bg; }
+QToolTip { background: @surface2; color: @text; border: 1px solid @border; padding: 6px; }
+
+/* Sidebar */
+QFrame#Sidebar { background: @surface; border-right: 1px solid @border; }
+QLabel#AppTitle { font-size: 13pt; font-weight: 600; }
+QLabel#AppSubtitle, QLabel#Muted { color: @muted; font-size: 9pt; }
+QPushButton#NavButton { text-align: left; padding: 9px 12px; border: none; border-radius: 8px; background: transparent; color: @muted; font-size: 10.5pt; }
+QPushButton#NavButton:hover { background: @hover; color: @text; }
+QPushButton#NavButton:checked { background: @surface2; color: @accent; font-weight: 600; }
+QFrame#LimitBox { background: @surface2; border: 1px solid @border; border-radius: 10px; }
+QLabel#LimitValue { font-size: 12pt; font-weight: 600; }
+QLabel#DemoBadge { background: @warning; color: #1b1300; border-radius: 6px; padding: 2px 8px; font-weight: 600; font-size: 8.5pt; }
+
+/* Pages */
+QLabel#PageTitle { font-size: 17pt; font-weight: 600; }
+QLabel#SectionTitle { font-size: 11pt; font-weight: 600; }
+QFrame#Card { background: @surface; border: 1px solid @border; border-radius: 12px; }
+QLabel#CardValue { font-size: 20pt; font-weight: 600; }
+QLabel#CardLabel { color: @muted; font-size: 9pt; }
+QFrame#Banner { background: @surface2; border: 1px solid @accent; border-radius: 10px; }
+QFrame#Summary { background: @surface; border: 1px solid @border; border-radius: 10px; }
+
+/* Inputs */
+QPlainTextEdit, QLineEdit, QSpinBox, QComboBox, QTextEdit {
+  background: @surface; border: 1px solid @border; border-radius: 8px; padding: 6px 8px;
+  selection-background-color: @selection; selection-color: @text;
+}
+QPlainTextEdit#IpInput { font-family: "Cascadia Mono", "Consolas"; font-size: 10pt; }
+QPlainTextEdit:focus, QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border: 1px solid @accent; }
+QComboBox::drop-down { border: none; width: 22px; }
+QComboBox QAbstractItemView { background: @surface; border: 1px solid @border; selection-background-color: @hover; outline: none; }
+QSpinBox::up-button, QSpinBox::down-button { width: 16px; border: none; }
+QCheckBox::indicator { width: 16px; height: 16px; border-radius: 4px; border: 1px solid @border; background: @surface; }
+QCheckBox::indicator:checked { background: @accent; border: 1px solid @accent; }
+
+/* Buttons */
+QPushButton, QToolButton { background: @surface2; border: 1px solid @border; border-radius: 8px; padding: 7px 14px; }
+QPushButton:hover, QToolButton:hover { background: @hover; }
+QPushButton:pressed, QToolButton:pressed { background: @border; }
+QPushButton:disabled, QToolButton:disabled { color: @muted; background: @surface; border-color: @grid; }
+QPushButton[accent="true"] { background: @accent; color: @accent_text; border: 1px solid @accent; font-weight: 600; }
+QPushButton[accent="true"]:hover { background: @accent_hover; }
+QPushButton[accent="true"]:disabled { background: @surface2; color: @muted; border-color: @border; }
+QPushButton[danger="true"] { color: @danger; }
+QToolButton::menu-indicator { image: none; width: 0; }
+
+/* Table */
+QTableView { background: @surface; alternate-background-color: @surface2; border: 1px solid @border; border-radius: 10px;
+  gridline-color: @grid; selection-background-color: @selection; selection-color: @text; }
+QTableView::item { padding: 2px 6px; }
+QHeaderView::section { background: @surface2; color: @muted; border: none; border-right: 1px solid @grid;
+  border-bottom: 1px solid @border; padding: 6px; font-weight: 600; font-size: 9pt; }
+QTableCornerButton::section { background: @surface2; border: none; }
+
+QProgressBar { background: @surface2; border: 1px solid @border; border-radius: 6px; height: 12px; text-align: center; color: @text; font-size: 8.5pt; }
+QProgressBar::chunk { background: @accent; border-radius: 5px; }
+
+QMenu { background: @surface; border: 1px solid @border; padding: 4px; }
+QMenu::item { padding: 6px 22px; border-radius: 6px; }
+QMenu::item:selected { background: @hover; }
+QMenu::separator { height: 1px; background: @border; margin: 4px 8px; }
+
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+QScrollBar::handle:vertical { background: @border; border-radius: 4px; min-height: 30px; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
+QScrollBar::handle:horizontal { background: @border; border-radius: 4px; min-width: 30px; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollArea { border: none; background: transparent; }
+QStatusBar { background: @surface; border-top: 1px solid @border; color: @muted; }
+QListWidget { background: @surface; border: 1px solid @border; border-radius: 8px; font-family: "Cascadia Mono", "Consolas"; font-size: 9pt; }

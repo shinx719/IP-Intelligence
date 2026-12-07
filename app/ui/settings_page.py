@@ -1,0 +1,254 @@
+"""Раздел «Настройки»: API-ключ (keyring), параметры проверки, кэш, тема, язык."""
+
+from __future__ import annotations
+
+import asyncio
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.api.client import verify_key
+from app.core.paths import data_dir
+from app.core.settings import MAX_CONCURRENCY
+from app.core.timeutil import format_epoch_local
+from app.services import secrets
+from app.ui.state import AppState
+from app.ui.tasks import run_in_background
+from app.ui.widgets import accent, danger, page_header
+
+
+class SettingsPage(QWidget):
+    def __init__(self, state: AppState, theme_callback, parent=None):
+        super().__init__(parent)
+        self.setObjectName("Page")
+        self.state = state
+        self._apply_theme = theme_callback
+        self._build()
+        self._load()
+
+    def _section(self, title: str) -> tuple[QFrame, QFormLayout]:
+        frame = QFrame()
+        frame.setObjectName("Card")
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(18, 14, 18, 14)
+        label = QLabel(title)
+        label.setObjectName("SectionTitle")
+        layout.addWidget(label)
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        form.setHorizontalSpacing(18)
+        form.setVerticalSpacing(10)
+        layout.addLayout(form)
+        return frame, form
+
+    def _build(self) -> None:
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        outer.addWidget(scroll)
+        body = QWidget()
+        body.setObjectName("Page")
+        scroll.setWidget(body)
+        root = QVBoxLayout(body)
+        root.setContentsMargins(28, 24, 28, 24)
+        root.setSpacing(14)
+        root.addWidget(page_header("Настройки"))
+
+        # --- API-ключ ---
+        frame, form = self._section("API-ключ AbuseIPDB")
+        self.key_edit = QLineEdit()
+        self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.key_edit.setPlaceholderText("Вставьте ключ из личного кабинета AbuseIPDB (раздел API)")
+        self.key_edit.setMinimumWidth(460)
+        key_row = QHBoxLayout()
+        key_row.addWidget(self.key_edit, 1)
+        self.btn_show_key = QPushButton("Показать")
+        self.btn_show_key.setCheckable(True)
+        self.btn_show_key.toggled.connect(lambda on: self.key_edit.setEchoMode(
+            QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password))
+        key_row.addWidget(self.btn_show_key)
+        form.addRow("Ключ:", key_row)
+        buttons = QHBoxLayout()
+        self.btn_save_key = accent(QPushButton("Сохранить ключ"))
+        self.btn_save_key.clicked.connect(self._save_key)
+        self.btn_test_key = QPushButton("Проверить ключ")
+        self.btn_test_key.setToolTip("Отправляет один запрос CHECK (1.1.1.1) — расходует 1 запрос дневного лимита")
+        self.btn_test_key.clicked.connect(self._test_key)
+        self.btn_delete_key = danger(QPushButton("Удалить ключ"))
+        self.btn_delete_key.clicked.connect(self._delete_key)
+        for b in (self.btn_save_key, self.btn_test_key, self.btn_delete_key):
+            buttons.addWidget(b)
+        buttons.addStretch(1)
+        form.addRow("", buttons)
+        self.key_status = QLabel()
+        self.key_status.setObjectName("Muted")
+        self.key_status.setWordWrap(True)
+        form.addRow("Состояние:", self.key_status)
+        note = QLabel("Ключ хранится в диспетчере учётных данных Windows и не записывается в настройки, "
+                      "базу данных, журналы или экспортируемые файлы.")
+        note.setObjectName("Muted")
+        note.setWordWrap(True)
+        form.addRow("", note)
+        root.addWidget(frame)
+
+        # --- Проверка ---
+        frame, form = self._section("Параметры проверки")
+        self.max_age = QSpinBox()
+        self.max_age.setRange(1, 365)
+        self.max_age.setSuffix(" дн.")
+        form.addRow("Период анализа жалоб (maxAgeInDays):", self.max_age)
+        self.cache_ttl = QSpinBox()
+        self.cache_ttl.setRange(1, 24 * 30)
+        self.cache_ttl.setSuffix(" ч")
+        form.addRow("Время актуальности кэша:", self.cache_ttl)
+        self.concurrency = QSpinBox()
+        self.concurrency.setRange(1, MAX_CONCURRENCY)
+        form.addRow("Параллельных запросов (макс. 5):", self.concurrency)
+        self.verbose = QCheckBox("Запрашивать категории жалоб (verbose)")
+        form.addRow("", self.verbose)
+        self.demo = QCheckBox("Демонстрационный режим (синтетические данные, без запросов к API)")
+        form.addRow("", self.demo)
+        root.addWidget(frame)
+
+        # --- Интерфейс ---
+        frame, form = self._section("Интерфейс")
+        self.theme = QComboBox()
+        self.theme.addItem("Тёмная", "dark")
+        self.theme.addItem("Светлая", "light")
+        form.addRow("Тема:", self.theme)
+        self.language = QComboBox()
+        self.language.addItem("Русский", "ru")
+        self.language.addItem("English", "en")
+        form.addRow("Язык названий стран, категорий и типов сети:", self.language)
+        lang_note = QLabel("Язык интерфейса приложения — русский.")
+        lang_note.setObjectName("Muted")
+        form.addRow("", lang_note)
+        root.addWidget(frame)
+
+        # --- Данные ---
+        frame, form = self._section("Данные")
+        self.cache_label = QLabel()
+        form.addRow("Записей в кэше:", self.cache_label)
+        self.btn_clear_cache = danger(QPushButton("Очистить кэш"))
+        self.btn_clear_cache.clicked.connect(self._clear_cache)
+        form.addRow("", self.btn_clear_cache)
+        path_label = QLabel(str(data_dir()))
+        path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        path_label.setObjectName("Muted")
+        form.addRow("Папка данных:", path_label)
+        root.addWidget(frame)
+
+        save_row = QHBoxLayout()
+        save_row.addStretch(1)
+        self.btn_save = accent(QPushButton("Сохранить настройки"))
+        self.btn_save.clicked.connect(self._save)
+        save_row.addWidget(self.btn_save)
+        root.addLayout(save_row)
+        root.addStretch(1)
+
+    def _load(self) -> None:
+        s = self.state.settings
+        self.max_age.setValue(s.max_age_days)
+        self.cache_ttl.setValue(s.cache_ttl_hours)
+        self.concurrency.setValue(s.concurrency)
+        self.verbose.setChecked(s.verbose)
+        self.demo.setChecked(s.demo_mode)
+        self.theme.setCurrentIndex(max(0, self.theme.findData(s.theme)))
+        self.language.setCurrentIndex(max(0, self.language.findData(s.country_language)))
+        self.refresh_key_status()
+        self.cache_label.setText(str(self.state.repo.cache_size()))
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.cache_label.setText(str(self.state.repo.cache_size()))
+
+    def refresh_key_status(self) -> None:
+        stored = secrets.get_api_key()
+        self.key_edit.clear()
+        self.key_status.setText("Ключ сохранён в защищённом хранилище Windows" if stored else "Ключ не задан")
+
+    def _save_key(self) -> None:
+        key = self.key_edit.text().strip()
+        try:
+            secrets.set_api_key(key)
+        except ValueError as exc:
+            QMessageBox.warning(self, "API-ключ", str(exc))
+            return
+        except Exception as exc:
+            QMessageBox.critical(self, "API-ключ", f"Не удалось сохранить ключ в хранилище: {type(exc).__name__}")
+            return
+        self.refresh_key_status()
+
+    def _delete_key(self) -> None:
+        answer = QMessageBox.question(self, "API-ключ", "Удалить сохранённый API-ключ из хранилища Windows?")
+        if answer == QMessageBox.StandardButton.Yes:
+            secrets.delete_api_key()
+            self.refresh_key_status()
+
+    def _test_key(self) -> None:
+        key = self.key_edit.text().strip() or secrets.get_api_key()
+        if not key:
+            QMessageBox.information(self, "API-ключ", "Введите ключ или сохраните его перед проверкой.")
+            return
+        self.btn_test_key.setEnabled(False)
+        self.key_status.setText("Проверка ключа…")
+
+        def done(outcome):
+            ok, message, rate = outcome
+            self.btn_test_key.setEnabled(True)
+            if rate is not None:
+                state = self.state.repo.get_rate_state()
+                state.count_request()
+                state.merge(rate)
+                self.state.repo.save_rate_state(state)
+                self.state.rate_changed.emit(state)
+            text = message
+            if rate and rate.limit is not None:
+                text += f". Лимит: {rate.remaining if rate.remaining is not None else '?'} из {rate.limit}"
+                if rate.reset_at:
+                    text += f", сброс {format_epoch_local(rate.reset_at)}"
+            self.key_status.setText(("✔ " if ok else "✖ ") + text)
+
+        def failed(message: str):
+            self.btn_test_key.setEnabled(True)
+            self.key_status.setText("✖ " + message)
+
+        run_in_background(lambda: asyncio.run(verify_key(key)), done, failed)
+
+    def _clear_cache(self) -> None:
+        answer = QMessageBox.question(self, "Кэш", "Удалить все кэшированные результаты? Повторная проверка "
+                                                   "этих адресов будет расходовать лимит API.")
+        if answer == QMessageBox.StandardButton.Yes:
+            removed = self.state.repo.clear_cache()
+            self.cache_label.setText(str(self.state.repo.cache_size()))
+            QMessageBox.information(self, "Кэш", f"Удалено записей: {removed}")
+
+    def _save(self) -> None:
+        s = self.state.settings
+        theme_changed = s.theme != self.theme.currentData()
+        s.max_age_days = self.max_age.value()
+        s.cache_ttl_hours = self.cache_ttl.value()
+        s.concurrency = self.concurrency.value()
+        s.verbose = self.verbose.isChecked()
+        s.demo_mode = self.demo.isChecked()
+        s.theme = self.theme.currentData()
+        s.country_language = self.language.currentData()
+        self.state.save_settings()
+        if theme_changed:
+            self._apply_theme(s.theme)
+        QMessageBox.information(self, "Настройки", "Настройки сохранены.")

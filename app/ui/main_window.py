@@ -1,0 +1,197 @@
+"""Главное окно: боковая навигация, разделы, индикатор лимита API."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QCloseEvent, QIcon
+from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app import __app_name__, __version__
+from app.core.paths import assets_dir
+from app.core.timeutil import format_epoch_local
+from app.database.repository import RateState
+from app.ui.check_page import CheckPage
+from app.ui.history_page import HistoryPage
+from app.ui.results_page import ResultsPage
+from app.ui.settings_page import SettingsPage
+from app.ui.state import AppState
+from app.ui.stats_page import StatsPage
+from app.ui.theme import apply_theme
+from app.ui.widgets import NavButton
+
+NAV = [
+    ("", "Проверка IP"),
+    ("", "Результаты"),
+    ("", "Статистика"),
+    ("", "История"),
+    ("", "Настройки"),
+]
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, state: AppState):
+        super().__init__()
+        self.state = state
+        self.setWindowTitle(f"{__app_name__} — AbuseIPDB Bulk Checker")
+        icon_path = assets_dir() / "icons" / "app.ico"
+        if icon_path.is_file():
+            self.setWindowIcon(QIcon(str(icon_path)))
+        self.resize(1480, 900)
+        self.setMinimumSize(1100, 680)
+
+        root = QWidget()
+        root.setObjectName("Root")
+        self.setCentralWidget(root)
+        layout = QHBoxLayout(root)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._build_sidebar())
+
+        self.stack = QStackedWidget()
+        self.check_page = CheckPage(state)
+        self.results_page = ResultsPage(state, self.show_status)
+        self.stats_page = StatsPage(state, self.results_page.model.results)
+        self.history_page = HistoryPage(state, self.show_status)
+        self.settings_page = SettingsPage(state, self.apply_theme)
+        for page in (self.check_page, self.results_page, self.stats_page, self.history_page, self.settings_page):
+            self.stack.addWidget(page)
+        layout.addWidget(self.stack, 1)
+
+        self.check_page.open_results.connect(lambda: self.navigate(1))
+        self.history_page.open_results.connect(lambda: self.navigate(1))
+        self.history_page.continue_session.connect(self._continue_session)
+        state.rate_changed.connect(self.update_rate)
+        state.settings_changed.connect(self._on_settings_changed)
+        state.log_message.connect(self.show_status)
+        self.statusBar().showMessage("Готово")
+        self.navigate(0)
+        self.update_rate(state.rate_state())
+        self._on_settings_changed()
+
+        unfinished = state.repo.latest_unfinished_session()
+        if unfinished is not None:
+            state.load_session(unfinished.id)
+        else:
+            sessions = state.repo.list_sessions()
+            if sessions:
+                state.load_session(sessions[0].id)
+
+    def _build_sidebar(self) -> QFrame:
+        sidebar = QFrame()
+        sidebar.setObjectName("Sidebar")
+        sidebar.setFixedWidth(232)
+        layout = QVBoxLayout(sidebar)
+        layout.setContentsMargins(14, 20, 14, 16)
+        layout.setSpacing(4)
+        title = QLabel(__app_name__)
+        title.setObjectName("AppTitle")
+        subtitle = QLabel(f"AbuseIPDB Bulk Checker · v{__version__}")
+        subtitle.setObjectName("AppSubtitle")
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
+        layout.addSpacing(18)
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+        self.nav_buttons: list[NavButton] = []
+        for idx, (glyph, text) in enumerate(NAV):
+            button = NavButton(glyph, text)
+            button.clicked.connect(lambda _=False, i=idx: self.navigate(i))
+            self.nav_group.addButton(button, idx)
+            self.nav_buttons.append(button)
+            layout.addWidget(button)
+        layout.addStretch(1)
+
+        self.demo_badge = QLabel("ДЕМО-РЕЖИМ")
+        self.demo_badge.setObjectName("DemoBadge")
+        self.demo_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.demo_badge)
+        layout.addSpacing(6)
+
+        limit_box = QFrame()
+        limit_box.setObjectName("LimitBox")
+        lb = QVBoxLayout(limit_box)
+        lb.setContentsMargins(12, 10, 12, 10)
+        lb.setSpacing(2)
+        caption = QLabel("Остаток лимита API")
+        caption.setObjectName("Muted")
+        self.limit_value = QLabel("—")
+        self.limit_value.setObjectName("LimitValue")
+        self.limit_hint = QLabel("")
+        self.limit_hint.setObjectName("Muted")
+        self.limit_hint.setWordWrap(True)
+        lb.addWidget(caption)
+        lb.addWidget(self.limit_value)
+        lb.addWidget(self.limit_hint)
+        layout.addWidget(limit_box)
+        return sidebar
+
+    def navigate(self, index: int) -> None:
+        self.stack.setCurrentIndex(index)
+        self.nav_buttons[index].setChecked(True)
+        if index == 4:
+            self.settings_page.refresh_key_status()
+
+    def show_status(self, message: str) -> None:
+        if message:
+            self.statusBar().showMessage(message, 15000)
+
+    def update_rate(self, rate: RateState) -> None:
+        if self.state.settings.demo_mode:
+            self.limit_value.setText("Демо-режим")
+            self.limit_hint.setText("Запросы к API не отправляются, лимит не расходуется")
+            return
+        if rate.remaining is not None and rate.limit is not None:
+            self.limit_value.setText(f"{rate.remaining} / {rate.limit}")
+        elif rate.remaining is not None:
+            self.limit_value.setText(str(rate.remaining))
+        elif rate.limit is not None:
+            self.limit_value.setText(f"? / {rate.limit}")
+        else:
+            self.limit_value.setText("неизвестно")
+        hints = [f"Запросов сегодня (UTC): {rate.used_today}"]
+        if rate.reset_at:
+            hints.append(f"Сброс: {format_epoch_local(rate.reset_at)}")
+        if rate.remaining is None:
+            hints.append("Обновится после первого запроса")
+        self.limit_hint.setText("\n".join(hints))
+
+    def _on_settings_changed(self) -> None:
+        self.demo_badge.setVisible(self.state.settings.demo_mode)
+        self.update_rate(self.state.rate_state())
+
+    def apply_theme(self, theme: str) -> None:
+        apply_theme(QApplication.instance(), theme)
+        for button in self.nav_buttons:
+            button.restyle()
+        self.results_page.model.refresh_all()
+        self.stats_page.refresh()
+
+    def _continue_session(self, session_id: int) -> None:
+        self.navigate(0)
+        self.check_page.start_session(session_id)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.state.is_running:
+            answer = QMessageBox.question(
+                self, "Проверка выполняется",
+                "Проверка ещё выполняется. Остановить её и закрыть приложение?\n"
+                "Необработанные адреса сохранятся, проверку можно будет продолжить после запуска.",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+            self.statusBar().showMessage("Завершение текущих запросов…")
+            QApplication.processEvents()
+        self.state.shutdown()
+        event.accept()
