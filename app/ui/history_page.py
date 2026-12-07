@@ -5,7 +5,6 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QHBoxLayout,
     QHeaderView,
     QMenu,
     QMessageBox,
@@ -21,8 +20,9 @@ from app.core.timeutil import format_local
 from app.database.repository import SessionStatus
 from app.exporters import FORMATS
 from app.ui.export_dialog import export_with_dialog
+from app.ui.flow import FlowRow
 from app.ui.state import AppState
-from app.ui.widgets import accent, danger, page_header
+from app.ui.widgets import accent, danger, fit_stretch_column, page_header
 
 HEADERS = ["#", "Дата", "Название", "IP", "Проверено", "Ошибки", "В очереди", "Статус", "Режим"]
 
@@ -46,7 +46,7 @@ class HistoryPage(QWidget):
         root.setContentsMargins(28, 24, 28, 24)
         root.setSpacing(12)
         root.addWidget(page_header("История проверок", "Сессии хранятся локально в SQLite."))
-        bar = QHBoxLayout()
+        bar = FlowRow()
         self.btn_open = accent(QPushButton("Открыть результаты"))
         self.btn_open.clicked.connect(self._open)
         self.btn_continue = QPushButton("Продолжить")
@@ -64,10 +64,10 @@ class HistoryPage(QWidget):
         self.btn_delete = danger(QPushButton("Удалить"))
         self.btn_delete.clicked.connect(self._delete)
         for w in (self.btn_open, self.btn_continue, self.btn_recheck, self.btn_export):
-            bar.addWidget(w)
-        bar.addStretch(1)
-        bar.addWidget(self.btn_delete)
-        root.addLayout(bar)
+            bar.add(w)
+        bar.add_stretch(1)
+        bar.add(self.btn_delete)
+        root.addWidget(bar)
 
         self.table = QTableWidget(0, len(HEADERS))
         self.table.setHorizontalHeaderLabels(HEADERS)
@@ -79,7 +79,7 @@ class HistoryPage(QWidget):
         self.table.setAlternatingRowColors(True)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        fit_stretch_column(self.table, 2)  # «Название» растягивается, пока колонки помещаются
         self.table.doubleClicked.connect(lambda _i: self._open())
         self.table.itemSelectionChanged.connect(self._update_buttons)
         root.addWidget(self.table, 1)

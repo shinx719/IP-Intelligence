@@ -13,6 +13,7 @@ QPushButton#NavButton:hover { background: @hover; color: @text; }
 QPushButton#NavButton:checked { background: @surface2; color: @accent; font-weight: 600; }
 QFrame#LimitBox { background: @surface2; border: 1px solid @border; border-radius: 10px; }
 QLabel#LimitValue { font-size: 12pt; font-weight: 600; }
+QLabel#LimitCompact { background: @surface2; border: 1px solid @border; border-radius: 8px; padding: 6px 2px; font-size: 9pt; font-weight: 600; }
 QLabel#DemoBadge { background: @warning; color: #1b1300; border-radius: 6px; padding: 2px 8px; font-weight: 600; font-size: 8.5pt; }
 
 /* Pages */

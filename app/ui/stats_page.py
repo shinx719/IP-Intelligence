@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from app.exporters.common import SCORE_DISCLAIMER
 from app.services.stats import compute_stats
 from app.ui.results_model import flag_icon
+from app.ui.flow import FlowRow
 from app.ui.state import AppState
 from app.ui.theme import colors
 from app.ui.widgets import BarList, StatCard, page_header
@@ -56,7 +57,7 @@ class StatsPage(QWidget):
         self.session_label.setObjectName("Muted")
         root.addWidget(self.session_label)
 
-        cards = QHBoxLayout()
+        cards = FlowRow(h_spacing=12, v_spacing=12, uniform=True)
         self.card_total = StatCard("Всего адресов")
         self.card_checked = StatCard("Проверено (вкл. кэш)")
         self.card_high = StatCard("Score ≥ 50%", accent="#fb923c")
@@ -65,22 +66,23 @@ class StatsPage(QWidget):
         self.card_pending = StatCard("В очереди")
         for card in (self.card_total, self.card_checked, self.card_high, self.card_tor, self.card_errors,
                      self.card_pending):
-            cards.addWidget(card)
-        root.addLayout(cards)
+            cards.add(card, 1)
+        root.addWidget(cards)
 
-        grid = QGridLayout()
-        grid.setSpacing(14)
+        # две панели в ряд при широком окне, одна — при узком
+        grid = FlowRow(h_spacing=14, v_spacing=14, uniform=True, max_columns=2)
         self.risk_bars = BarList()
         self.country_bars = BarList()
         self.isp_bars = BarList()
         self.usage_bars = BarList()
-        grid.addWidget(self._panel("Распределение по уровню риска", self.risk_bars), 0, 0)
-        grid.addWidget(self._panel("Типы использования сети", self.usage_bars), 0, 1)
-        grid.addWidget(self._panel(f"Страны (топ-{TOP_N})", self.country_bars), 1, 0)
-        grid.addWidget(self._panel(f"Интернет-провайдеры (топ-{TOP_N})", self.isp_bars), 1, 1)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
-        root.addLayout(grid)
+        for title, bars in (("Распределение по уровню риска", self.risk_bars),
+                            ("Типы использования сети", self.usage_bars),
+                            (f"Страны (топ-{TOP_N})", self.country_bars),
+                            (f"Интернет-провайдеры (топ-{TOP_N})", self.isp_bars)):
+            panel = self._panel(title, bars)
+            panel.setMinimumWidth(340)
+            grid.add(panel, 1)
+        root.addWidget(grid)
         root.addStretch(1)
 
     def refresh(self) -> None:

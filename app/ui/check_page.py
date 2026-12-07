@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from app.database.repository import SessionStatus
 from app.parsers.file_import import FILE_DIALOG_FILTER, SUPPORTED_SUFFIXES
 from app.services.import_service import ImportSummary, summarize_files, summarize_text
+from app.ui.flow import FlowRow
 from app.ui.state import AppState
 from app.ui.tasks import run_in_background
 from app.ui.widgets import accent, danger, page_header
@@ -108,19 +109,22 @@ class CheckPage(QWidget):
         self.banner.setObjectName("Banner")
         banner_layout = QHBoxLayout(self.banner)
         banner_layout.setContentsMargins(14, 10, 14, 10)
+        banner_row = FlowRow(h_spacing=10)
         self.banner_label = QLabel()
         self.banner_label.setWordWrap(True)
         self.banner_resume = accent(QPushButton("Продолжить проверку"))
         self.banner_resume.clicked.connect(self._resume_unfinished)
         self.banner_open = QPushButton("Открыть результаты")
         self.banner_open.clicked.connect(self._open_unfinished)
-        banner_layout.addWidget(self.banner_label, 1)
-        banner_layout.addWidget(self.banner_open)
-        banner_layout.addWidget(self.banner_resume)
+        self.banner_label.setMinimumWidth(240)
+        banner_row.add(self.banner_label, 1)
+        banner_row.add(self.banner_open)
+        banner_row.add(self.banner_resume)
+        banner_layout.addWidget(banner_row)
         root.addWidget(self.banner)
         self._unfinished_id: int | None = None
 
-        toolbar = QHBoxLayout()
+        toolbar = FlowRow()
         self.btn_paste = QPushButton("Вставить из буфера")
         self.btn_paste.clicked.connect(self._paste)
         self.btn_import = QPushButton("Импорт файла…")
@@ -130,10 +134,10 @@ class CheckPage(QWidget):
         self.btn_analyze = QPushButton("Анализировать")
         self.btn_analyze.clicked.connect(lambda: self._analyze())
         for b in (self.btn_paste, self.btn_import, self.btn_clear):
-            toolbar.addWidget(b)
-        toolbar.addStretch(1)
-        toolbar.addWidget(self.btn_analyze)
-        root.addLayout(toolbar)
+            toolbar.add(b)
+        toolbar.add_stretch(1)
+        toolbar.add(self.btn_analyze)
+        root.addWidget(toolbar)
 
         self.input = IpInput()
         self.input.files_dropped.connect(self._import_files)
@@ -153,7 +157,7 @@ class CheckPage(QWidget):
         sl.addWidget(self.summary_details)
         root.addWidget(self.summary_box)
 
-        controls = QHBoxLayout()
+        controls = FlowRow()
         self.btn_start = accent(QPushButton("Запустить проверку"))
         self.btn_start.clicked.connect(self._start)
         self.btn_start.setToolTip("Ctrl+Enter в поле ввода")
@@ -166,18 +170,18 @@ class CheckPage(QWidget):
         self.btn_stop.clicked.connect(self.state.stop)
         for b in (self.btn_start, self.btn_pause, self.btn_resume, self.btn_stop):
             b.setMinimumWidth(120)
-            controls.addWidget(b)
-        controls.addSpacing(16)
+            controls.add(b)
         self.progress = QProgressBar()
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
         self.progress.setTextVisible(False)
-        controls.addWidget(self.progress, 1)
+        self.progress.setMinimumWidth(160)
+        controls.add(self.progress, 1)
         self.counter = QLabel("Обработано: 0 из 0")
         self.counter.setMinimumWidth(170)
         self.counter.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        controls.addWidget(self.counter)
-        root.addLayout(controls)
+        controls.add(self.counter)
+        root.addWidget(controls)
 
         self.status_label = QLabel("Готово к работе")
         self.status_label.setObjectName("Muted")

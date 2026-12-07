@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
-    QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
@@ -30,6 +29,7 @@ from app.core.models import IPResult
 from app.core.paths import settings_path
 from app.exporters import FORMATS
 from app.ui.export_dialog import export_with_dialog
+from app.ui.flow import FlowRow
 from app.ui.results_model import (
     RISK_FILTERS,
     SCORE_COL,
@@ -69,21 +69,21 @@ class ResultsPage(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 24, 28, 24)
         root.setSpacing(12)
-        header = QHBoxLayout()
-        header.addWidget(page_header("Результаты"), 1)
+        # Строки ниже — FlowRow: при широком окне всё в одну строку, при узком элементы переносятся
+        header = FlowRow(h_spacing=12)
+        header.add(page_header("Результаты"), 1)
         self.session_label = QLabel("Сессия не выбрана")
         self.session_label.setObjectName("Muted")
-        header.addWidget(self.session_label, 0, Qt.AlignmentFlag.AlignBottom)
-        root.addLayout(header)
+        header.add(self.session_label)
+        root.addWidget(header)
 
-        filters = QHBoxLayout()
-        filters.setSpacing(8)
+        filters = self.filters_row = FlowRow()
         self.search = QLineEdit()
         self.search.setPlaceholderText("Поиск: IP, провайдер, домен, hostname, страна…")
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(320)
         self.search.textChanged.connect(lambda t: self._apply_filters())
-        filters.addWidget(self.search, 3)
+        filters.add(self.search, 3, solo=True)  # при переносе поиск занимает отдельную строку
         self.risk_combo = QComboBox()
         for key, label in RISK_FILTERS:
             self.risk_combo.addItem(label, key)
@@ -93,37 +93,41 @@ class ResultsPage(QWidget):
         for combo, width in ((self.risk_combo, 170), (self.country_combo, 160), (self.isp_combo, 170),
                              (self.usage_combo, 160)):
             combo.setMinimumWidth(width)
+            # минимальная ширина не зависит от длины названий стран/провайдеров; полный текст — в подсказке
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(10)
             combo.setMaxVisibleItems(25)
             combo.currentIndexChanged.connect(lambda _=0: self._apply_filters())
-            filters.addWidget(combo, 1)
+            combo.currentTextChanged.connect(combo.setToolTip)
+            filters.add(combo, 1)
         self.btn_suspicious = QPushButton("Подозрительные")
         self.btn_suspicious.setToolTip("Показать адреса с Abuse Confidence Score ≥ 25%")
         self.btn_suspicious.clicked.connect(lambda: self.risk_combo.setCurrentIndex(self.risk_combo.findData("ge25")))
         self.btn_reset = QPushButton("Сбросить")
         self.btn_reset.clicked.connect(self.reset_filters)
-        filters.addWidget(self.btn_suspicious)
-        filters.addWidget(self.btn_reset)
-        root.addLayout(filters)
+        filters.add(self.btn_suspicious)
+        filters.add(self.btn_reset)
+        root.addWidget(filters)
 
-        actions = QHBoxLayout()
+        actions = FlowRow()
         self.count_label = QLabel("Показано: 0 из 0")
         self.count_label.setObjectName("Muted")
-        actions.addWidget(self.count_label, 1)
+        actions.add(self.count_label, 1)
         self.btn_copy = QPushButton("Копировать IP")
         self.btn_copy.clicked.connect(self.copy_selected_ips)
-        actions.addWidget(self.btn_copy)
+        actions.add(self.btn_copy)
         self.btn_columns = QToolButton()
         self.btn_columns.setText("Колонки ▾")
         self.btn_columns.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.columns_menu = QMenu(self)
         self.btn_columns.setMenu(self.columns_menu)
-        actions.addWidget(self.btn_columns)
+        actions.add(self.btn_columns)
         self.btn_export = QToolButton()
         self.btn_export.setText("Экспорт ▾")
         self.btn_export.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.btn_export.setMenu(self._build_export_menu())
-        actions.addWidget(self.btn_export)
-        root.addLayout(actions)
+        actions.add(self.btn_export)
+        root.addWidget(actions)
 
         self.table = QTableView()
         self.table.setModel(self.proxy)

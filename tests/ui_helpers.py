@@ -5,6 +5,10 @@ from __future__ import annotations
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# offscreen-платформе нужны настоящие шрифты Windows, иначе метрики текста (обрезание, переносы) недостоверны
+_fonts = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+if os.path.isdir(_fonts):
+    os.environ.setdefault("QT_QPA_FONTDIR", _fonts)
 
 from PySide6.QtWidgets import QMessageBox  # noqa: E402
 

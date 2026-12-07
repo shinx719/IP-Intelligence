@@ -6,6 +6,7 @@ import asyncio
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFormLayout,
@@ -26,6 +27,7 @@ from app.core.paths import data_dir
 from app.core.settings import MAX_CONCURRENCY
 from app.core.timeutil import format_epoch_local
 from app.services import secrets
+from app.ui.flow import FlowRow
 from app.ui.state import AppState
 from app.ui.tasks import run_in_background
 from app.ui.widgets import accent, danger, page_header
@@ -49,6 +51,9 @@ class SettingsPage(QWidget):
         label.setObjectName("SectionTitle")
         layout.addWidget(label)
         form = QFormLayout()
+        # при узком окне подпись переносится над полем, а не обрезается
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
         form.setHorizontalSpacing(18)
         form.setVerticalSpacing(10)
@@ -74,7 +79,7 @@ class SettingsPage(QWidget):
         self.key_edit = QLineEdit()
         self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.key_edit.setPlaceholderText("Вставьте ключ из личного кабинета AbuseIPDB (раздел API)")
-        self.key_edit.setMinimumWidth(460)
+        self.key_edit.setMinimumWidth(220)
         key_row = QHBoxLayout()
         key_row.addWidget(self.key_edit, 1)
         self.btn_show_key = QPushButton("Показать")
@@ -83,7 +88,7 @@ class SettingsPage(QWidget):
             QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password))
         key_row.addWidget(self.btn_show_key)
         form.addRow("Ключ:", key_row)
-        buttons = QHBoxLayout()
+        buttons = FlowRow()
         self.btn_save_key = accent(QPushButton("Сохранить ключ"))
         self.btn_save_key.clicked.connect(self._save_key)
         self.btn_test_key = QPushButton("Проверить ключ")
@@ -92,8 +97,8 @@ class SettingsPage(QWidget):
         self.btn_delete_key = danger(QPushButton("Удалить ключ"))
         self.btn_delete_key.clicked.connect(self._delete_key)
         for b in (self.btn_save_key, self.btn_test_key, self.btn_delete_key):
-            buttons.addWidget(b)
-        buttons.addStretch(1)
+            buttons.add(b)
+        buttons.add_stretch(1)
         form.addRow("", buttons)
         self.key_status = QLabel()
         self.key_status.setObjectName("Muted")
@@ -121,8 +126,12 @@ class SettingsPage(QWidget):
         form.addRow("Параллельных запросов (макс. 5):", self.concurrency)
         self.verbose = QCheckBox("Запрашивать категории жалоб (verbose)")
         form.addRow("", self.verbose)
-        self.demo = QCheckBox("Демонстрационный режим (синтетические данные, без запросов к API)")
+        self.demo = QCheckBox("Демонстрационный режим")
         form.addRow("", self.demo)
+        demo_note = QLabel("Синтетические данные, без запросов к API.")
+        demo_note.setObjectName("Muted")
+        demo_note.setWordWrap(True)
+        form.addRow("", demo_note)
         root.addWidget(frame)
 
         # --- Интерфейс ---
@@ -137,6 +146,7 @@ class SettingsPage(QWidget):
         form.addRow("Язык названий стран, категорий и типов сети:", self.language)
         lang_note = QLabel("Язык интерфейса приложения — русский.")
         lang_note.setObjectName("Muted")
+        lang_note.setWordWrap(True)
         form.addRow("", lang_note)
         self.auto_open = QCheckBox("Автоматически открывать результаты после проверки")
         self.auto_open.setToolTip("Только при успешном завершении и если во время проверки не был открыт другой раздел")
@@ -150,9 +160,14 @@ class SettingsPage(QWidget):
         self.btn_clear_cache = danger(QPushButton("Очистить кэш"))
         self.btn_clear_cache.clicked.connect(self._clear_cache)
         form.addRow("", self.btn_clear_cache)
-        path_label = QLabel(str(data_dir()))
-        path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        path = str(data_dir())
+        # длинный путь переносится по разделителям (U+200B), копируется без них — через контекстное меню
+        path_label = QLabel(path.replace("\\", "\\​"))
         path_label.setObjectName("Muted")
+        path_label.setWordWrap(True)
+        path_label.setToolTip(f"{path}\nПравый щелчок — скопировать путь")
+        path_label.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        path_label.customContextMenuRequested.connect(lambda _pos: QApplication.clipboard().setText(path))
         form.addRow("Папка данных:", path_label)
         root.addWidget(frame)
 

@@ -27,10 +27,16 @@ from app.ui.results_page import ResultsPage
 from app.ui.settings_page import SettingsPage
 from app.ui.state import AppState
 from app.ui.stats_page import StatsPage
+from app.ui.flow import PageScroll
 from app.ui.theme import apply_theme
 from app.ui.widgets import NavButton
 
 RESULTS_PAGE = 1
+SIDEBAR_WIDTH = 232
+SIDEBAR_COMPACT_WIDTH = 64
+# уже этой ширины окна боковое меню сворачивается до значков (1024×768 — свёрнуто, 1280×720 — развёрнуто)
+SIDEBAR_COLLAPSE_BELOW = 1100
+MIN_WINDOW = (640, 480)
 
 NAV = [
     ("", "Проверка IP"),
@@ -50,7 +56,9 @@ class MainWindow(QMainWindow):
         if icon_path.is_file():
             self.setWindowIcon(QIcon(str(icon_path)))
         self.resize(1480, 900)
-        self.setMinimumSize(1100, 680)
+        # Минимум задаётся по фактическому содержимому: строки переносятся, страницы прокручиваются по вертикали
+        self.setMinimumSize(*MIN_WINDOW)
+        self._compact: bool | None = None
 
         root = QWidget()
         root.setObjectName("Root")
@@ -67,7 +75,8 @@ class MainWindow(QMainWindow):
         self.history_page = HistoryPage(state, self.show_status)
         self.settings_page = SettingsPage(state, self.apply_theme)
         for page in (self.check_page, self.results_page, self.stats_page, self.history_page, self.settings_page):
-            self.stack.addWidget(page)
+            # у «Статистики» и «Настроек» своя прокрутка, остальным — при недостатке высоты окна
+            self.stack.addWidget(page if page in (self.stats_page, self.settings_page) else PageScroll(page))
         layout.addWidget(self.stack, 1)
 
         self.check_page.open_results.connect(lambda: self.navigate(1))
@@ -83,6 +92,7 @@ class MainWindow(QMainWindow):
         self.navigate(0)
         self.update_rate(state.rate_state())
         self._on_settings_changed()
+        self._apply_sidebar_mode()
 
         unfinished = state.repo.latest_unfinished_session()
         if unfinished is not None:
@@ -93,18 +103,18 @@ class MainWindow(QMainWindow):
                 state.load_session(sessions[0].id)
 
     def _build_sidebar(self) -> QFrame:
-        sidebar = QFrame()
+        sidebar = self.sidebar = QFrame()
         sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(232)
-        layout = QVBoxLayout(sidebar)
+        sidebar.setFixedWidth(SIDEBAR_WIDTH)
+        layout = self._sidebar_layout = QVBoxLayout(sidebar)
         layout.setContentsMargins(14, 20, 14, 16)
         layout.setSpacing(4)
-        title = QLabel(__app_name__)
-        title.setObjectName("AppTitle")
-        subtitle = QLabel(f"AbuseIPDB Bulk Checker · v{__version__}")
-        subtitle.setObjectName("AppSubtitle")
-        layout.addWidget(title)
-        layout.addWidget(subtitle)
+        self.app_title = QLabel(__app_name__)
+        self.app_title.setObjectName("AppTitle")
+        self.app_subtitle = QLabel(f"AbuseIPDB Bulk Checker · v{__version__}")
+        self.app_subtitle.setObjectName("AppSubtitle")
+        layout.addWidget(self.app_title)
+        layout.addWidget(self.app_subtitle)
         layout.addSpacing(18)
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
@@ -139,7 +149,41 @@ class MainWindow(QMainWindow):
         lb.addWidget(self.limit_value)
         lb.addWidget(self.limit_hint)
         layout.addWidget(limit_box)
+        self.limit_box = limit_box
+        # свёрнутая панель: краткий остаток лимита, подробности — в подсказке
+        self.limit_compact = QLabel("—")
+        self.limit_compact.setObjectName("LimitCompact")
+        self.limit_compact.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.limit_compact)
         return sidebar
+
+    @property
+    def sidebar_compact(self) -> bool:
+        return bool(self._compact)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._apply_sidebar_mode()
+
+    def _apply_sidebar_mode(self) -> None:
+        compact = self.width() < SIDEBAR_COLLAPSE_BELOW
+        if compact == self._compact:
+            return
+        self._compact = compact
+        self.setUpdatesEnabled(False)  # одно перестроение без промежуточной отрисовки
+        try:
+            self.sidebar.setFixedWidth(SIDEBAR_COMPACT_WIDTH if compact else SIDEBAR_WIDTH)
+            self._sidebar_layout.setContentsMargins(*((8, 16, 8, 12) if compact else (14, 20, 14, 16)))
+            self.app_title.setVisible(not compact)
+            self.app_subtitle.setVisible(not compact)
+            self.sidebar.setToolTip(f"{__app_name__} · v{__version__}" if compact else "")
+            for button in self.nav_buttons:
+                button.set_compact(compact)
+            self.demo_badge.setText("ДЕМО" if compact else "ДЕМО-РЕЖИМ")
+            self.limit_box.setVisible(not compact)
+            self.limit_compact.setVisible(compact)
+        finally:
+            self.setUpdatesEnabled(True)
 
     def navigate(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
@@ -152,6 +196,17 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(message, 15000)
 
     def update_rate(self, rate: RateState) -> None:
+        self._fill_rate(rate)
+        if self.state.settings.demo_mode:
+            short = "—"
+        elif rate.synced:
+            short = _short_count(rate.remaining)
+        else:
+            short = "?"
+        self.limit_compact.setText(short)
+        self.limit_compact.setToolTip(f"Остаток лимита API: {self.limit_value.text()}\n{self.limit_hint.text()}")
+
+    def _fill_rate(self, rate: RateState) -> None:
         if self.state.settings.demo_mode:
             self.limit_value.setText("Демо-режим")
             self.limit_hint.setText("Запросы к API не отправляются, лимит не расходуется")
@@ -216,3 +271,14 @@ class MainWindow(QMainWindow):
             QApplication.processEvents()
         self.state.shutdown()
         event.accept()
+
+
+def _short_count(value: int | None) -> str:
+    """Краткая запись остатка для свёрнутой панели: 980, 49.9k, 1.2M."""
+    if value is None:
+        return "?"
+    if value < 10_000:
+        return str(value)
+    if value < 1_000_000:
+        return f"{value / 1000:.1f}k".replace(".0k", "k")
+    return f"{value / 1_000_000:.1f}M".replace(".0M", "M")

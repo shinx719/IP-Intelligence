@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, QSize, Qt
+import shiboken6
+from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QPushButton,
     QSizePolicy,
+    QTableView,
     QVBoxLayout,
     QWidget,
 )
@@ -34,8 +37,17 @@ class NavButton(QPushButton):
         self.text_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         layout.addWidget(self.icon_label)
         layout.addWidget(self.text_label, 1)
+        self._layout = layout
         self.toggled.connect(self._restyle)
         self._restyle(False)
+
+    def set_compact(self, compact: bool) -> None:
+        """Свёрнутая панель: только значок по центру, название — во всплывающей подсказке."""
+        self.text_label.setVisible(not compact)
+        self.setToolTip(self.text_label.text() if compact else "")
+        align = Qt.AlignmentFlag.AlignCenter if compact else Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        self._layout.setAlignment(self.icon_label, align)
+        self._layout.setContentsMargins(*((0, 0, 0, 0) if compact else (12, 0, 12, 0)))
 
     def restyle(self) -> None:
         self._restyle(self.isChecked())
@@ -92,7 +104,8 @@ class BarList(QWidget):
         return QSize(400, max(1, len(self._items)) * self.ROW_H + 8)
 
     def minimumSizeHint(self) -> QSize:
-        return self.sizeHint()
+        # подписи сокращаются многоточием, поэтому ширина может быть меньше предпочтительной
+        return QSize(220, self.sizeHint().height())
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
@@ -153,3 +166,35 @@ def accent(button: QPushButton) -> QPushButton:
 def danger(button: QPushButton) -> QPushButton:
     button.setProperty("danger", True)
     return button
+
+
+class _StretchColumnFitter(QObject):
+    """Колонка растягивается, пока все колонки помещаются; иначе — ширина по содержимому и горизонтальная
+    прокрутка, чтобы заголовки и значения не обрезались в узком окне."""
+
+    def __init__(self, table: QTableView, column: int):
+        super().__init__(table)
+        self.table, self.column = table, column
+        table.viewport().installEventFilter(self)  # ширина области — после изменения размера таблицы
+        model = table.model()
+        for signal in (model.modelReset, model.rowsInserted, model.rowsRemoved, model.dataChanged):
+            signal.connect(self.fit)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Resize:
+            self.fit()
+        return False
+
+    def fit(self, *_args) -> None:
+        if not shiboken6.isValid(self.table):  # сигналы модели при уничтожении таблицы
+            return
+        header = self.table.horizontalHeader()
+        need = sum(max(header.sectionSizeHint(i), self.table.sizeHintForColumn(i))
+                   for i in range(header.count()) if not header.isSectionHidden(i))
+        mode = QHeaderView.ResizeMode.Stretch if need <= self.table.viewport().width()             else QHeaderView.ResizeMode.ResizeToContents
+        if header.sectionResizeMode(self.column) != mode:
+            header.setSectionResizeMode(self.column, mode)
+
+
+def fit_stretch_column(table: QTableView, column: int) -> None:
+    _StretchColumnFitter(table, column)
