@@ -22,6 +22,7 @@ from app.exporters import FORMATS
 from app.ui.export_dialog import export_with_dialog
 from app.ui.flow import FlowRow
 from app.ui.state import AppState
+from app.ui.theme import table_row_height
 from app.ui.widgets import accent, danger, fit_stretch_column, page_header
 
 HEADERS = ["#", "Дата", "Название", "IP", "Проверено", "Ошибки", "В очереди", "Статус", "Режим"]
@@ -72,7 +73,7 @@ class HistoryPage(QWidget):
         self.table = QTableWidget(0, len(HEADERS))
         self.table.setHorizontalHeaderLabels(HEADERS)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(30)
+        self.table.verticalHeader().setDefaultSectionSize(table_row_height())
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -83,6 +84,9 @@ class HistoryPage(QWidget):
         self.table.doubleClicked.connect(lambda _i: self._open())
         self.table.itemSelectionChanged.connect(self._update_buttons)
         root.addWidget(self.table, 1)
+
+    def apply_theme_metrics(self) -> None:
+        self.table.verticalHeader().setDefaultSectionSize(table_row_height())
 
     def refresh(self) -> None:
         selected = self._selected_id()

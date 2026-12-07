@@ -1,7 +1,8 @@
 """Полоса прокрутки с увеличенной областью захвата для таблицы результатов.
 
 * Геометрия виджета постоянна (hitbox): горизонтальная — 24 px, вертикальная — 20 px (логические пиксели).
-* Видимый бегунок — 7 px, при наведении/перетаскивании плавно утолщается до 11 px внутри того же виджета.
+* Видимый бегунок — толщина из темы (по умолчанию 7 px), при наведении/перетаскивании плавно утолщается
+  на 4 px внутри того же виджета. Hitbox от визуальной толщины не зависит. Цвета — design tokens темы.
 * Бегунок не короче 48 px. Захват работает по всей толщине hitbox и на ±6 px вдоль оси от краёв бегунка.
 * Во время перетаскивания длина бегунка зафиксирована: обновление данных не «дёргает» его.
 Геометрия и попадания рассчитываются здесь же, поэтому отрисовка и hit-test всегда совпадают.
@@ -10,13 +11,13 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation
-from PySide6.QtGui import QColor, QPainter, QWheelEvent
+from PySide6.QtGui import QPainter, QWheelEvent
 from PySide6.QtWidgets import QAbstractItemView, QAbstractSlider, QApplication, QScrollBar, QWidget
+
+from app.ui.theme import animations_enabled, qcolor, scrollbar_thickness
 
 H_HITBOX = 24
 V_HITBOX = 20
-THIN = 7.0
-THICK = 11.0
 MIN_HANDLE = 48
 END_TOLERANCE = 6
 MARGIN = 2
@@ -30,7 +31,7 @@ class HitScrollBar(QScrollBar):
         self.setTracking(True)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setStyleSheet("QScrollBar { background: transparent; border: none; margin: 0; }")
-        self._thickness = THIN
+        self._thickness = scrollbar_thickness()[0]
         self._hovered = False
         self._drag_offset: float | None = None
         self._frozen_length: float | None = None
@@ -112,6 +113,10 @@ class HitScrollBar(QScrollBar):
         self.update()
 
     def _animate_to(self, target: float) -> None:
+        if not animations_enabled():  # анимации отключены в теме — сразу конечная толщина
+            self._anim.stop()
+            self._set_thickness(target)
+            return
         if abs(self._thickness - target) < 0.01 and self._anim.state() != QVariantAnimation.State.Running:
             return
         self._anim.stop()
@@ -120,7 +125,14 @@ class HitScrollBar(QScrollBar):
         self._anim.start()
 
     def _update_expanded(self) -> None:
-        self._animate_to(THICK if (self._hovered or self.is_dragging) else THIN)
+        thin, thick = scrollbar_thickness()
+        self._animate_to(thick if (self._hovered or self.is_dragging) else thin)
+
+    def restyle(self) -> None:
+        """Тема изменилась: новая толщина и цвета, геометрия (hitbox) прежняя."""
+        self._anim.stop()
+        thin, thick = scrollbar_thickness()
+        self._set_thickness(thick if (self._hovered or self.is_dragging) else thin)
 
     def enterEvent(self, event) -> None:
         self._hovered = True
@@ -188,11 +200,9 @@ class HitScrollBar(QScrollBar):
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        palette = self.palette()
-        muted = QColor(palette.color(palette.ColorRole.PlaceholderText))
-        expanded = self._thickness > THIN + 0.5
+        expanded = self._thickness > scrollbar_thickness()[0] + 0.5
         if expanded:  # еле заметная дорожка при наведении
-            track = QColor(muted)
+            track = qcolor("scrollbar_hover")
             track.setAlpha(35)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(track)
@@ -204,10 +214,9 @@ class HitScrollBar(QScrollBar):
                 rect = QRectF((self.width() - t) / 2, full.top(), t, full.height())
             painter.drawRoundedRect(rect, t / 2, t / 2)
         if self.is_dragging:
-            color = QColor(palette.color(palette.ColorRole.Link))
+            color = qcolor("scrollbar_active")
         else:
-            color = QColor(muted)
-            color.setAlpha(235 if self._hovered else 130)
+            color = qcolor("scrollbar_hover" if self._hovered else "scrollbar")
         rect = self.handle_rect()
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(color)

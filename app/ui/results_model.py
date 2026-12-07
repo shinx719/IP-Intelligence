@@ -14,7 +14,9 @@ from app.core.flags import flag_path
 from app.core.labels import category_name
 from app.core.models import CheckStatus, IPResult
 from app.core.risk import risk_level
+from app.core.themes import RISK_TOKENS, readable_on
 from app.exporters.common import SCORE_DISCLAIMER
+from app.ui.theme import qcolor, token
 
 RESULT_ROLE = Qt.ItemDataRole.UserRole + 1
 SCORE_COL = COLUMN_INDEX["score"]
@@ -31,12 +33,11 @@ def flag_icon(code: str | None) -> QIcon | None:
 
 
 class ResultsModel(QAbstractTableModel):
-    def __init__(self, lang_getter, muted_color_getter, parent=None):
+    def __init__(self, lang_getter, parent=None):
         super().__init__(parent)
         self._rows: list[IPResult] = []
         self._index: dict[str, int] = {}
         self._lang = lang_getter
-        self._muted = muted_color_getter
 
     # ---- данные ----
     def set_results(self, results: list[IPResult]) -> None:
@@ -108,9 +109,9 @@ class ResultsModel(QAbstractTableModel):
             return int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
         if role == Qt.ItemDataRole.ForegroundRole:
             if key == "status" and r.status == CheckStatus.ERROR:
-                return QColor("#f85149")
+                return qcolor("danger")
             if display_value(key, r, lang) in (NO_DATA, NOT_CHECKED):
-                return QColor(self._muted())
+                return qcolor("muted")
         return None
 
     @staticmethod
@@ -221,17 +222,20 @@ class ScoreDelegate(QStyledItemDelegate):
             style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
         level = risk_level(r.score if r.is_checked else None)
         text = str(r.score) if (r.is_checked and r.score is not None) else ("Ошибка" if r.status == "error" else "—")
-        rect = QRectF(option.rect).adjusted(8, 5, -8, -5)
-        width = min(rect.width(), 64.0)
-        pill = QRectF(rect.center().x() - width / 2, rect.top(), width, rect.height())
+        if level.short and r.is_checked:  # уровень подписан текстом, а не только цветом
+            text = f"{text} · {level.short}"
+        background = token(RISK_TOKENS[level.key])
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(level.color))
-        painter.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2)
         font = painter.font()
         font.setBold(True)
         painter.setFont(font)
-        painter.setPen(QColor(level.text_color))
+        rect = QRectF(option.rect).adjusted(6, 5, -6, -5)
+        width = min(rect.width(), max(64.0, painter.fontMetrics().horizontalAdvance(text) + 18.0))
+        pill = QRectF(rect.center().x() - width / 2, rect.top(), width, rect.height())
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(background))
+        painter.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2)
+        painter.setPen(QColor(readable_on(background)))  # чёрный/белый — что контрастнее
         painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, text)
         painter.restore()

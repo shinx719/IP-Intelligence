@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -27,7 +28,8 @@ from app.core.paths import data_dir
 from app.core.settings import MAX_CONCURRENCY
 from app.core.timeutil import format_epoch_local
 from app.services import secrets
-from app.ui.flow import FlowRow
+from app.ui.appearance import AppearanceEditor
+from app.ui.flow import FlowRow, PageScroll
 from app.ui.state import AppState
 from app.ui.tasks import run_in_background
 from app.ui.widgets import accent, danger, page_header
@@ -60,19 +62,37 @@ class SettingsPage(QWidget):
         layout.addLayout(form)
         return frame, form
 
+    @property
+    def appearance(self) -> AppearanceEditor:
+        if self._appearance is None:
+            self._appearance = AppearanceEditor(self.state)
+            self._appearance_host.layout().addWidget(PageScroll(self._appearance))
+        return self._appearance
+
     def _build(self) -> None:
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setContentsMargins(28, 24, 28, 0)
+        outer.setSpacing(8)
+        outer.addWidget(page_header("Настройки"))
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        outer.addWidget(self.tabs, 1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        outer.addWidget(scroll)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tabs.addTab(scroll, "Основные")
+        # редактор оформления создаётся при первом открытии вкладки: пока его нет, смена темы дешевле
+        self._appearance: AppearanceEditor | None = None
+        self._appearance_host = QWidget()
+        QVBoxLayout(self._appearance_host).setContentsMargins(0, 0, 0, 0)
+        self.tabs.addTab(self._appearance_host, "Оформление")
+        self.tabs.currentChanged.connect(lambda i: self.appearance if i == 1 else None)
         body = QWidget()
         body.setObjectName("Page")
         scroll.setWidget(body)
         root = QVBoxLayout(body)
-        root.setContentsMargins(28, 24, 28, 24)
+        root.setContentsMargins(0, 12, 0, 24)
         root.setSpacing(14)
-        root.addWidget(page_header("Настройки"))
 
         # --- API-ключ ---
         frame, form = self._section("API-ключ AbuseIPDB")
@@ -125,32 +145,35 @@ class SettingsPage(QWidget):
         self.concurrency.setRange(1, MAX_CONCURRENCY)
         form.addRow("Параллельных запросов (макс. 5):", self.concurrency)
         self.verbose = QCheckBox("Запрашивать категории жалоб (verbose)")
-        form.addRow("", self.verbose)
+        form.addRow(self.verbose)  # строка без подписи — на всю ширину (флажок не переносится)
         self.demo = QCheckBox("Демонстрационный режим")
-        form.addRow("", self.demo)
+        form.addRow(self.demo)
         demo_note = QLabel("Синтетические данные, без запросов к API.")
         demo_note.setObjectName("Muted")
         demo_note.setWordWrap(True)
-        form.addRow("", demo_note)
+        form.addRow(demo_note)
         root.addWidget(frame)
 
         # --- Интерфейс ---
         frame, form = self._section("Интерфейс")
         self.theme = QComboBox()
-        self.theme.addItem("Тёмная", "dark")
-        self.theme.addItem("Светлая", "light")
+        self.theme.setToolTip("Подробная настройка и управление темами — вкладка «Оформление»")
+        self._fill_themes()
+        self.state.themes.themes_changed.connect(self._fill_themes)
+        self.state.themes.changed.connect(lambda _t: self._select_theme(self.state.settings.theme))
         form.addRow("Тема:", self.theme)
         self.language = QComboBox()
         self.language.addItem("Русский", "ru")
         self.language.addItem("English", "en")
-        form.addRow("Язык названий стран, категорий и типов сети:", self.language)
-        lang_note = QLabel("Язык интерфейса приложения — русский.")
+        # короткая подпись: поля формы делят одну колонку, длинная подпись сужала бы и список тем
+        form.addRow("Язык данных:", self.language)
+        lang_note = QLabel("Названия стран, категорий жалоб и типов сети. Язык интерфейса приложения — русский.")
         lang_note.setObjectName("Muted")
         lang_note.setWordWrap(True)
         form.addRow("", lang_note)
-        self.auto_open = QCheckBox("Автоматически открывать результаты после проверки")
+        self.auto_open = QCheckBox("Открывать результаты после проверки")
         self.auto_open.setToolTip("Только при успешном завершении и если во время проверки не был открыт другой раздел")
-        form.addRow("", self.auto_open)
+        form.addRow(self.auto_open)
         root.addWidget(frame)
 
         # --- Данные ---
@@ -179,6 +202,17 @@ class SettingsPage(QWidget):
         root.addLayout(save_row)
         root.addStretch(1)
 
+    def _fill_themes(self) -> None:
+        self.theme.blockSignals(True)
+        self.theme.clear()
+        for theme_id, name, _builtin in self.state.themes.list_themes():
+            self.theme.addItem(name, theme_id)
+        self.theme.blockSignals(False)
+        self._select_theme(self.state.settings.theme)
+
+    def _select_theme(self, theme_id: str) -> None:
+        self.theme.setCurrentIndex(max(0, self.theme.findData(theme_id)))
+
     def _load(self) -> None:
         s = self.state.settings
         self.max_age.setValue(s.max_age_days)
@@ -187,7 +221,7 @@ class SettingsPage(QWidget):
         self.verbose.setChecked(s.verbose)
         self.demo.setChecked(s.demo_mode)
         self.auto_open.setChecked(s.auto_open_results)
-        self.theme.setCurrentIndex(max(0, self.theme.findData(s.theme)))
+        self._select_theme(s.theme)
         self.language.setCurrentIndex(max(0, self.language.findData(s.country_language)))
         self.refresh_key_status()
         self.cache_label.setText(str(self.state.repo.cache_size()))

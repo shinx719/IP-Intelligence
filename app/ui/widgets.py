@@ -31,9 +31,11 @@ class NavButton(QPushButton):
         layout.setContentsMargins(12, 0, 12, 0)
         layout.setSpacing(12)
         self.icon_label = QLabel(glyph)
+        self.icon_label.setObjectName("NavIcon")
         self.icon_label.setFont(icon_font(12))
         self.icon_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.text_label = QLabel(text)
+        self.text_label.setObjectName("NavText")
         self.text_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         layout.addWidget(self.icon_label)
         layout.addWidget(self.text_label, 1)
@@ -53,18 +55,16 @@ class NavButton(QPushButton):
         self._restyle(self.isChecked())
 
     def _restyle(self, checked: bool) -> None:
-        from PySide6.QtWidgets import QApplication
-
-        palette = QApplication.palette()
-        role = palette.ColorRole.Link if checked else palette.ColorRole.PlaceholderText
-        color = palette.color(role).name()
-        weight = 600 if checked else 400
+        # цвет задаётся правилами QSS темы по свойству active (без отдельных стилей у каждого виджета)
         for label in (self.icon_label, self.text_label):
-            label.setStyleSheet(f"background: transparent; color: {color}; font-weight: {weight};")
+            label.setProperty("active", checked)
+            label.style().unpolish(label)
+            label.style().polish(label)
 
 
 class StatCard(QFrame):
     def __init__(self, label: str, value: str = "0", accent: str | None = None, parent=None):
+        """accent — имя design token цвета значения (например, "danger")."""
         super().__init__(parent)
         self.setObjectName("Card")
         self.setMinimumWidth(150)
@@ -73,12 +73,19 @@ class StatCard(QFrame):
         layout.setSpacing(2)
         self.value_label = QLabel(value)
         self.value_label.setObjectName("CardValue")
-        if accent:
-            self.value_label.setStyleSheet(f"color: {accent};")
+        self._accent = accent
+        self.restyle()
         caption = QLabel(label)
         caption.setObjectName("CardLabel")
         layout.addWidget(self.value_label)
         layout.addWidget(caption)
+
+    def restyle(self) -> None:
+        """Цвет значения — правило QSS темы по свойству tone (см. style.qss)."""
+        if self._accent:
+            self.value_label.setProperty("tone", self._accent)
+            self.value_label.style().unpolish(self.value_label)
+            self.value_label.style().polish(self.value_label)
 
     def set_value(self, value) -> None:
         self.value_label.setText(str(value))

@@ -36,6 +36,7 @@ class FlowLayout(QLayout):
         self._items: list[QLayoutItem] = []
         self._stretch: list[int] = []
         self._solo: list[bool] = []
+        self._cache: dict = {}  # размеры до следующего invalidate() (как кэш QBoxLayout)
         self.setContentsMargins(0, 0, 0, 0)
 
     # ---------- наполнение ----------
@@ -43,6 +44,7 @@ class FlowLayout(QLayout):
         self._items.append(item)
         self._stretch.append(0)
         self._solo.append(False)
+        self.invalidate()
 
     def addWidget(self, widget: QWidget, stretch: int = 0, solo: bool = False) -> None:  # noqa: N802
         self.addChildWidget(widget)
@@ -68,12 +70,23 @@ class FlowLayout(QLayout):
             return None
         self._stretch.pop(index)
         self._solo.pop(index)
-        return self._items.pop(index)
+        item = self._items.pop(index)
+        self.invalidate()
+        return item
 
     def spacing(self) -> int:
         return self._h
 
     # ---------- размеры ----------
+    def invalidate(self) -> None:
+        self._cache.clear()
+        super().invalidate()
+
+    def _cached(self, key, compute):
+        if key not in self._cache:
+            self._cache[key] = compute()
+        return self._cache[key]
+
     def expandingDirections(self) -> Qt.Orientation:  # noqa: N802
         return Qt.Orientation.Horizontal
 
@@ -81,10 +94,13 @@ class FlowLayout(QLayout):
         return True
 
     def heightForWidth(self, width: int) -> int:  # noqa: N802
-        return self._layout(QRect(0, 0, width, 0), apply=False)
+        return self._cached(("hfw", width), lambda: self._layout(QRect(0, 0, width, 0), apply=False))
 
     def sizeHint(self) -> QSize:  # noqa: N802
         """Предпочтительный размер — все элементы в одну строку."""
+        return QSize(self._cached("hint", self._size_hint))
+
+    def _size_hint(self) -> QSize:
         entries = self._entries()
         m = self.contentsMargins()
         width = sum(max(b, item.sizeHint().width()) for item, b, _s, _o in entries)
@@ -94,6 +110,9 @@ class FlowLayout(QLayout):
 
     def minimumSize(self) -> QSize:  # noqa: N802
         """Минимум — самый широкий элемент (остальные переносятся)."""
+        return QSize(self._cached("min", self._minimum_size))
+
+    def _minimum_size(self) -> QSize:
         entries = self._entries()
         m = self.contentsMargins()
         width = max((b for _i, b, _s, _o in entries), default=0)

@@ -155,6 +155,6 @@ def test_settings_api_key_ui(window, qtbot):
     page.max_age.setValue(30)
     page.btn_save.click()
     assert Settings.load(db_path().parent / "settings.json").max_age_days == 30
-    page.theme.setCurrentIndex(1)
+    page.theme.setCurrentIndex(page.theme.findData("light"))  # список тем расширен в 1.3
     page.btn_save.click()
     assert window.state.settings.theme == "light"

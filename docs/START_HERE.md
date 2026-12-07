@@ -26,22 +26,24 @@ uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt
 ## Где что лежит
 | Путь | Назначение |
 |---|---|
-| `app/core` | модель `IPResult`, нормализация ответа API, колонки, шкала риска, справочники, настройки, пути, журнал |
+| `app/core` | модель `IPResult`, нормализация ответа API, колонки, шкала риска, справочники, настройки, пути, журнал, темы (`themes.py`: design tokens, схема JSON, проверка, хранилище) |
 | `app/api` | клиент AbuseIPDB (aiohttp), разбор заголовков лимита, ошибки, демо-клиент |
 | `app/database` | SQLite: схема/миграции, репозиторий (сессии, очередь, кэш, состояние лимита) |
 | `app/parsers` | извлечение IP из текста/логов, чтение TXT/CSV/XLSX |
 | `app/services` | движок проверки (asyncio), хранение ключа (keyring), сводка импорта, статистика, самодиагностика |
 | `app/exporters` | XLSX, CSV (UTF-8 BOM), JSON, TXT |
-| `app/ui` | окно, разделы, модель таблицы, рабочий поток, темы |
-| `assets/` | флаги (PNG, flag-icons MIT), иконка, темы (QSS + цвета) |
+| `app/ui` | окно, разделы, модель таблицы, рабочий поток, применение тем (`theme.py`), редактор «Оформление» (`appearance.py`) |
+| `assets/` | флаги (PNG, flag-icons MIT), иконка, шаблон стилей `themes/style.qss` (только @токены, без цветов) |
 | `scripts/` | `render_flags.py`, `make_icon.py` |
 | `tests/` | pytest + pytest-qt, mock AbuseIPDB (`tests/mock_api.py`) |
 
 ## Данные пользователя
-`%LOCALAPPDATA%\IP-Intelligence\` — `ipintel.sqlite3`, `settings.json`, `logs\`. API-ключ — только в диспетчере
+`%LOCALAPPDATA%\IP-Intelligence\` — `ipintel.sqlite3`, `settings.json`, `logs\`, `themes\` (пользовательские темы, JSON). API-ключ — только в диспетчере
 учётных данных Windows (служба `IP-Intelligence`). Переменная `IPINTEL_HOME` переопределяет папку (тесты).
 
 ## Правила
 - Не обходить лимиты AbuseIPDB, не парсить сайт, не отправлять жалобы и не блокировать IP.
 - Никогда не записывать ключ в файлы, БД, журналы, экспорт; данные API — недоверенный ввод.
+- Цвета, шрифт, отступы и радиусы интерфейса — только через design tokens (`app/core/themes.py` → `app/ui/theme.py`
+  `token()`/`qcolor()`); жёстко заданные цвета в `app/ui` и `style.qss` запрещены (проверяется тестом).
 - После значимого этапа обновлять `CHECKPOINT.md` и `CHANGELOG.md`.

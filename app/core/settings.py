@@ -8,6 +8,8 @@ import os
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
+from app.core.themes import valid_theme_id
+
 log = logging.getLogger(__name__)
 
 MAX_CONCURRENCY = 5  # жёсткий верхний предел параллельных запросов к API
@@ -19,7 +21,8 @@ class Settings:
     cache_ttl_hours: int = 24
     concurrency: int = 5
     verbose: bool = True
-    theme: str = "dark"
+    theme: str = "dark"  # id темы: dark (Original Dark), light, другие встроенные, system или user-…
+    theme_overrides: dict = field(default_factory=dict)  # изменения встроенной темы (см. app/core/themes.py)
     country_language: str = "ru"
     demo_mode: bool = False
     auto_open_results: bool = True
@@ -33,8 +36,10 @@ class Settings:
         self.verbose = bool(self.verbose)
         self.demo_mode = bool(self.demo_mode)
         self.auto_open_results = bool(self.auto_open_results)
-        if self.theme not in ("dark", "light"):
+        if not valid_theme_id(self.theme):
             self.theme = "dark"
+        if not isinstance(self.theme_overrides, dict) or len(json.dumps(self.theme_overrides, default=str)) > 16384:
+            self.theme_overrides = {}
         if self.country_language not in ("ru", "en"):
             self.country_language = "ru"
         if not isinstance(self.hidden_columns, list):

@@ -40,7 +40,7 @@ from app.ui.results_model import (
 )
 from app.ui.scrollbar import install_hit_scrollbars
 from app.ui.state import AppState
-from app.ui.theme import colors
+from app.ui.theme import table_row_height
 from app.ui.widgets import page_header
 
 ANY = "__any__"
@@ -52,7 +52,7 @@ class ResultsPage(QWidget):
         self.setObjectName("Page")
         self.state = state
         self._status = status_callback
-        self.model = ResultsModel(lambda: state.lang, lambda: colors(state.settings.theme)["muted"], self)
+        self.model = ResultsModel(lambda: state.lang, self)
         self.proxy = ResultsProxy(lambda: state.lang, self)
         self.proxy.setSourceModel(self.model)
         self.proxy.setDynamicSortFilter(False)
@@ -140,7 +140,7 @@ class ResultsPage(QWidget):
         self.table.setWordWrap(False)
         self.table.setIconSize(QSize(20, 15))
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(30)
+        self.table.verticalHeader().setDefaultSectionSize(table_row_height())
         self.table.setItemDelegateForColumn(SCORE_COL, ScoreDelegate(self.table))
         install_hit_scrollbars(self.table)  # широкий hitbox, ScrollPerPixel, Shift + колесо
         header = self.table.horizontalHeader()
@@ -230,6 +230,15 @@ class ResultsPage(QWidget):
             return
         self.proxy.invalidate()
         self._update_count()
+
+    def apply_theme_metrics(self) -> None:
+        """Тема изменилась: высота строк (плотность), скроллбары, перерисовка. Данные, фильтры, выделение
+        и позиция прокрутки не затрагиваются."""
+        self.table.verticalHeader().setDefaultSectionSize(table_row_height())
+        for bar in (self.table.horizontalScrollBar(), self.table.verticalScrollBar()):
+            if hasattr(bar, "restyle"):
+                bar.restyle()
+        self.table.viewport().update()
 
     def _on_settings_changed(self) -> None:
         self.model.refresh_all()

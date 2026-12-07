@@ -1,6 +1,6 @@
 # CHECKPOINT
 
-**Версия:** 1.2.0 · **Дата:** 2026-12-07 · **Статус:** адаптивная компоновка интерфейса готова; EXE пересобран.
+**Версия:** 1.3.0 · **Дата:** 2026-12-07 · **Статус:** система тем и редактор «Оформление» готовы, интерфейс утверждён владельцем, релиз v1.3.0 опубликован.
 
 ## Выполнено
 - Архитектура и SSOT-документация (`docs/`).
@@ -11,10 +11,14 @@
 - 1.1.0: скроллбары с увеличенной зоной захвата, автопереход к результатам, Ctrl+Enter, лимиты API по ключу.
 - 1.2.0: адаптивная компоновка всех разделов, сворачиваемое меню, минимальный размер окна 640×480,
   аудит компоновки (`tests/layout_audit.py`) и 24 GUI-теста адаптивности; всего 126 автотестов.
+- 1.3.0: система тем (design tokens, 8 встроенных тем + «Системная»), редактор «Настройки → Оформление»,
+  пользовательские темы, импорт/экспорт JSON, проверка WCAG, подписи уровня риска; 87 новых тестов
+  (`tests/test_themes.py`), аудит компоновки охватывает вкладку «Оформление»; всего 213 автотестов.
 - Сборка `dist\IP-Intelligence.exe` (onefile, ~48 МБ) и проверка EXE.
 
 ## Результаты тестирования
-Команда: `.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider` → **126 passed** (≈4 мин).
+Команда: `.\build.ps1` (pytest + PyInstaller) → **213 passed** за 5 мин 37 с, EXE 48,0 МБ,
+SHA-256 `AC61563BFAF1244F094C5A648E19789970BC0F6FECE027F13B8ADE183CAE2092`. Lint: `uvx ruff@latest check app tests main.py scripts --select F,E9,B --ignore B008,B905 --line-length 120` → без замечаний.
 
 | Требование раздела 11 | Как проверено |
 |---|---|
@@ -52,6 +56,17 @@
 | Настройка по умолчанию, Ctrl+Enter | `test_ui_flow::test_auto_open_setting_default_and_persisted`, `test_ctrl_enter_starts_check[Return/Enter]` |
 | Лимиты: смена ключа/аккаунта, любой тариф, «Не синхронизировано», удаление ключа | `test_ui_flow::test_key_replacement_resets_and_resyncs_limits`, `test_same_key_resave_keeps_limits_and_delete_resets`, `test_unsaved_key_test_does_not_touch_saved_limits`, `test_no_rate_headers_shows_not_synced`, `test_key_change_blocked_while_running` |
 | Лимиты при параллельных ответах не по порядку | `test_engine::test_parallel_out_of_order_responses_keep_true_remaining` (тариф 7500, случайные задержки), `test_rate_merge_out_of_order_and_new_window`, `test_reset_rate_state` |
+| Темы: все встроенные темы во всех разделах (включая обе вкладки «Настроек») | `test_themes::test_every_builtin_theme_in_every_section` — аудит компоновки, QSS и палитра каждой темы, hitbox скроллбара |
+| Переключение и сохранение активной темы между запусками | `test_themes::test_active_theme_persists_across_restart`, `test_settings_compatibility` (настройки 1.2 `dark`/`light`) |
+| Живой предпросмотр, «Отменить», «Применить», «Восстановить стандартные настройки», некорректный цвет | `test_themes::test_editor_live_preview_cancel_apply_and_restore` |
+| Создание/переименование/дублирование/удаление, импорт/экспорт, повреждённый импорт | `test_themes::test_user_theme_management`, `test_import_export`, `test_store_*` |
+| Некорректные значения, повреждённые/слишком большие/не UTF-8 файлы, QSS/код/внешние ресурсы | `test_themes::test_invalid_values_fall_back_with_warnings`, `test_structural_errors_rejected`, `test_store_skips_corrupted_and_oversized_files`, `test_qss_code_and_external_resources_ignored`, `test_invalid_font_names`, `test_corrupted_active_user_theme_falls_back` |
+| Смена темы во время проверки IP | `test_themes::test_theme_change_during_running_check` (60 IP, 3 темы + живая правка, проверка завершается) |
+| Результаты, фильтры, выделение, сортировка, прокрутка не сбрасываются | `test_themes::test_theme_change_keeps_results_filters_selection_scroll` |
+| Шрифты (Segoe UI 14, Arial 8, Times New Roman 12) и плотности при 640×480; редактор при 640×480 | `test_themes::test_fonts_and_densities_at_minimum_window`, `test_editor_fits_minimum_window` |
+| Толщина скроллбаров 4/12 px при неизменном hitbox 20/24 px, анимации выключены | `test_themes::test_scrollbar_visual_thickness_keeps_hitbox` |
+| «Системная» тема следует Windows; контраст WCAG встроенных тем; нет жёстко заданных цветов в `app/ui` и QSS | `test_themes::test_system_theme_follows_windows`, `test_builtin_themes_complete_and_readable`, `test_hardcoded_colors_removed_from_ui_sources` |
+| Темы при масштабе 100/125/150 % | контактные листы 9 тем × 6 разделов (1366×768 физ.), аудит компоновки без замечаний; `test_responsive::test_windows_scaling_layout` |
 | Демо-режим без ключа | `test_engine::test_demo_mode_no_cache_no_rate_state`, `test_ui::test_full_demo_run_results_and_filters` |
 
 Проверка EXE (`dist\IP-Intelligence.exe`):
@@ -59,7 +74,8 @@
   keyring = `WinVaultKeyring`, хранилище сертификатов Windows, экспорт XLSX, TLS до `api.abuseipdb.com`
   (HTTP 401 без ключа — ожидаемо).
 - Запуск GUI с отдельной папкой данных: окно «IP Intelligence — AbuseIPDB Bulk Checker» открывается, корректно
-  закрывается (`Завершение работы` в журнале), создаются БД и журнал.
+  закрывается (`Завершение работы` в журнале), создаются БД, журнал и папка `themes`. (1.3.0: `--selftest` →
+  `all_ok: true`, `version: 1.3.0`.)
 
 ## Не проверено / ограничения
 - **Реальный ключ AbuseIPDB не использовался** (его нет в среде разработки). Контракт запроса сверен с
@@ -75,12 +91,16 @@
 - EXE не подписан — Windows SmartScreen может показать предупреждение при первом запуске.
 - Onefile-EXE распаковывается во временную папку: первый запуск занимает несколько секунд.
 - Интерфейс только на русском; настройка «Язык» меняет язык названий стран/категорий/типов сети.
+- Смена темы занимает ≈ 0,3–0,6 с (перестилизация всех виджетов Qt, синхронная операция главного потока; измерено
+  offscreen на машине разработки). Проверка IP идёт в отдельном потоке и не прерывается; живая правка в редакторе
+  применяется ко всему окну после паузы 300 мс, образец редактора обновляется мгновенно.
+- Шрифт «Segoe UI Variable Text» (по умолчанию в темах) есть в Windows 11; в Windows 10 используется Segoe UI.
 - Значки навигации используют системный шрифт Segoe Fluent Icons / Segoe MDL2 Assets (есть в Windows 10/11).
 
 ## Принятые архитектурные решения
-См. `ARCHITECTURE.md`, таблица «Ключевые решения» (D1–D8).
+См. `ARCHITECTURE.md`, таблица «Ключевые решения» (D1–D14), раздел «Темы оформления».
 
 ## Следующие действия
 1. Проверка с реальным ключом: «Проверить ключ», затем 10–20 IP; сверить значения с сайтом AbuseIPDB.
 2. По результатам — при необходимости скорректировать отображение лимита (наличие заголовков на 200).
-3. Пункты `ROADMAP.md` v1.3 (подпись EXE, инсталлятор).
+3. Отдельная задача: подпись EXE через SignPath (`ROADMAP.md`); затем кандидаты v1.4.

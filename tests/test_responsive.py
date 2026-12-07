@@ -16,7 +16,7 @@ from app.core.paths import db_path
 from app.core.settings import Settings
 from app.database.repository import Repository, SessionStatus
 from app.ui import main_window as mw
-from tests.layout_audit import PAGE_NAMES, SIZES, audit, min_gap
+from tests.layout_audit import PAGE_NAMES, SIZES, audit, min_gap, sections
 
 pytestmark = pytest.mark.ui
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,8 +61,7 @@ def test_no_overlap_clipping_or_overflow(qtbot, size, theme):
     win = populated(qtbot, size, theme)
     assert (win.width(), win.height()) == size
     assert win.check_page.banner.isVisible() or win.check_page.banner.isVisibleTo(win.check_page)
-    for index, name in enumerate(PAGE_NAMES):
-        win.navigate(index)
+    for name in sections(win):
         problems = audit(win)
         assert problems == [], f"{name} {size}: {problems}"
     close_window(win)
@@ -74,9 +73,8 @@ def test_minimum_size_is_small_and_enforced(qtbot):
     assert MIN_SIZE[0] <= 683 and MIN_SIZE[1] <= 512  # помещается в 1024×768 при масштабе 150 %
     resize(win, (400, 300))
     assert (win.width(), win.height()) == MIN_SIZE
-    for index in range(5):
-        win.navigate(index)
-        assert audit(win) == []
+    for name in sections(win):
+        assert audit(win) == [], name
     close_window(win)
 
 

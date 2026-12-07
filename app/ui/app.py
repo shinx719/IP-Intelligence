@@ -15,7 +15,6 @@ from app.core.paths import assets_dir, data_dir, db_path, log_dir, settings_path
 from app.core.settings import Settings
 from app.ui.main_window import MainWindow
 from app.ui.state import AppState
-from app.ui.theme import apply_theme
 
 log = logging.getLogger(__name__)
 
@@ -54,8 +53,7 @@ def run() -> int:
         return 1
 
     settings = Settings.load(settings_path())
-    apply_theme(app, settings.theme)
-    state = AppState(settings, db_path())
+    state = AppState(settings, db_path())  # активная тема применяется в MainWindow (ThemeManager)
     window = MainWindow(state)
     window.show()
     code = app.exec()

@@ -31,6 +31,23 @@ SIZES = [(1920, 1080), (1600, 900), (1366, 768), (1280, 720), (1024, 768)]
 PAGE_NAMES = ["Проверка IP", "Результаты", "Статистика", "История", "Настройки"]
 
 
+def sections(win):
+    """Открывает по очереди все разделы окна, включая вкладки «Настроек» («Основные», «Оформление»);
+    отдаёт название открытого раздела."""
+    for index, name in enumerate(PAGE_NAMES):
+        win.navigate(index)
+        tabs = win.settings_page.tabs if win.stack.currentWidget() is win.settings_page else None
+        if tabs is None:
+            QApplication.processEvents()
+            yield name
+            continue
+        for tab in range(tabs.count()):
+            tabs.setCurrentIndex(tab)
+            QApplication.processEvents()
+            yield f"{name} · {tabs.tabText(tab)}"
+        tabs.setCurrentIndex(0)
+
+
 def _inside_opaque(widget: QWidget, stop: QWidget) -> bool:
     parent = widget.parentWidget()
     while parent is not None and parent is not stop:

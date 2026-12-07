@@ -28,7 +28,6 @@ from app.ui.settings_page import SettingsPage
 from app.ui.state import AppState
 from app.ui.stats_page import StatsPage
 from app.ui.flow import PageScroll
-from app.ui.theme import apply_theme
 from app.ui.widgets import NavButton
 
 RESULTS_PAGE = 1
@@ -93,6 +92,8 @@ class MainWindow(QMainWindow):
         self.update_rate(state.rate_state())
         self._on_settings_changed()
         self._apply_sidebar_mode()
+        state.themes.changed.connect(self._on_theme_applied)
+        state.themes.apply_saved()
 
         unfinished = state.repo.latest_unfinished_session()
         if unfinished is not None:
@@ -172,7 +173,6 @@ class MainWindow(QMainWindow):
         self._compact = compact
         self.setUpdatesEnabled(False)  # одно перестроение без промежуточной отрисовки
         try:
-            self.sidebar.setFixedWidth(SIDEBAR_COMPACT_WIDTH if compact else SIDEBAR_WIDTH)
             self._sidebar_layout.setContentsMargins(*((8, 16, 8, 12) if compact else (14, 20, 14, 16)))
             self.app_title.setVisible(not compact)
             self.app_subtitle.setVisible(not compact)
@@ -182,8 +182,18 @@ class MainWindow(QMainWindow):
             self.demo_badge.setText("ДЕМО" if compact else "ДЕМО-РЕЖИМ")
             self.limit_box.setVisible(not compact)
             self.limit_compact.setVisible(compact)
+            self._fit_sidebar()
         finally:
             self.setUpdatesEnabled(True)
+
+    def _fit_sidebar(self) -> None:
+        """Ширина меню; свёрнутое расширяется под крупный шрифт темы, чтобы «ДЕМО» и лимит не обрезались."""
+        if not self._compact:
+            self.sidebar.setFixedWidth(SIDEBAR_WIDTH)
+            return
+        m = self._sidebar_layout.contentsMargins()
+        need = max(w.sizeHint().width() for w in (self.demo_badge, self.limit_compact))
+        self.sidebar.setFixedWidth(max(SIDEBAR_COMPACT_WIDTH, need + m.left() + m.right()))
 
     def navigate(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
@@ -204,6 +214,8 @@ class MainWindow(QMainWindow):
         else:
             short = "?"
         self.limit_compact.setText(short)
+        if self._compact:
+            self._fit_sidebar()
         self.limit_compact.setToolTip(f"Остаток лимита API: {self.limit_value.text()}\n{self.limit_hint.text()}")
 
     def _fill_rate(self, rate: RateState) -> None:
@@ -227,11 +239,18 @@ class MainWindow(QMainWindow):
         self.demo_badge.setVisible(self.state.settings.demo_mode)
         self.update_rate(self.state.rate_state())
 
-    def apply_theme(self, theme: str) -> None:
-        apply_theme(QApplication.instance(), theme)
+    def apply_theme(self, theme_id: str) -> None:
+        """Делает тему активной (id встроенной или пользовательской темы) и сохраняет выбор."""
+        self.state.themes.activate(theme_id)
+
+    def _on_theme_applied(self, _theme) -> None:
+        """Тема применена (в т.ч. живой предпросмотр): обновляет то, что рисуется вручную.
+        Виджеты не пересоздаются — результаты, фильтры, выделение и прокрутка сохраняются."""
         for button in self.nav_buttons:
             button.restyle()
-        self.results_page.model.refresh_all()
+        self._fit_sidebar()
+        self.results_page.apply_theme_metrics()
+        self.history_page.apply_theme_metrics()
         self.stats_page.refresh()
 
     def _on_run_started(self, session_id: int) -> None:

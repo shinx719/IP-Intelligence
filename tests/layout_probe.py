@@ -16,7 +16,7 @@ from app.core.paths import db_path  # noqa: E402
 from app.core.settings import Settings  # noqa: E402
 from app.ui.main_window import MainWindow  # noqa: E402
 from app.ui.state import AppState  # noqa: E402
-from tests.layout_audit import PAGE_NAMES, SIZES, audit  # noqa: E402
+from tests.layout_audit import SIZES, audit, sections  # noqa: E402
 from tests.ui_helpers import synthetic_results  # noqa: E402
 
 scale = float(os.environ.get("QT_SCALE_FACTOR", "1"))
@@ -32,8 +32,7 @@ for physical in SIZES:
     win.resize(*logical)
     app.processEvents()
     sizes.append([win.width(), win.height()])
-    for index, name in enumerate(PAGE_NAMES):
-        win.navigate(index)
+    for name in sections(win):
         found = audit(win)
         if found:
             problems[f"{physical[0]}x{physical[1]} {name}"] = found[:5]

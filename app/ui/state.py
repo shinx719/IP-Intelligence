@@ -7,11 +7,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from app.core.paths import settings_path
+from app.core.paths import data_dir, settings_path
 from app.core.settings import Settings
+from app.core.themes import ThemeStore
 from app.database.repository import RateState, Repository, SessionStatus
 from app.services import secrets
 from app.services.checker import EngineConfig
+from app.ui.theme import ThemeManager
 from app.ui.worker import CheckWorker
 
 log = logging.getLogger(__name__)
@@ -39,6 +41,7 @@ class AppState(QObject):
         self.worker: CheckWorker | None = None
         self.paused = False
         self.closed = False
+        self.themes = ThemeManager(settings, ThemeStore(data_dir() / "themes"), self)
 
     # ---- настройки ----
     @property
