@@ -138,6 +138,9 @@ class SettingsPage(QWidget):
         lang_note = QLabel("Язык интерфейса приложения — русский.")
         lang_note.setObjectName("Muted")
         form.addRow("", lang_note)
+        self.auto_open = QCheckBox("Автоматически открывать результаты после проверки")
+        self.auto_open.setToolTip("Только при успешном завершении и если во время проверки не был открыт другой раздел")
+        form.addRow("", self.auto_open)
         root.addWidget(frame)
 
         # --- Данные ---
@@ -168,6 +171,7 @@ class SettingsPage(QWidget):
         self.concurrency.setValue(s.concurrency)
         self.verbose.setChecked(s.verbose)
         self.demo.setChecked(s.demo_mode)
+        self.auto_open.setChecked(s.auto_open_results)
         self.theme.setCurrentIndex(max(0, self.theme.findData(s.theme)))
         self.language.setCurrentIndex(max(0, self.language.findData(s.country_language)))
         self.refresh_key_status()
@@ -182,8 +186,23 @@ class SettingsPage(QWidget):
         self.key_edit.clear()
         self.key_status.setText("Ключ сохранён в защищённом хранилище Windows" if stored else "Ключ не задан")
 
+    def _key_change_blocked(self) -> bool:
+        if self.state.is_running:
+            QMessageBox.information(self, "API-ключ", "Дождитесь завершения или остановите текущую проверку: "
+                                                      "она использует сохранённый ключ.")
+            return True
+        return False
+
+    def _reset_limits(self) -> None:
+        """Лимиты принадлежат конкретному ключу/аккаунту — при смене ключа они больше не актуальны."""
+        self.state.repo.reset_rate_state()
+        self.state.rate_changed.emit(self.state.rate_state())
+
     def _save_key(self) -> None:
+        if self._key_change_blocked():
+            return
         key = self.key_edit.text().strip()
+        previous = secrets.get_api_key()
         try:
             secrets.set_api_key(key)
         except ValueError as exc:
@@ -192,16 +211,24 @@ class SettingsPage(QWidget):
         except Exception as exc:
             QMessageBox.critical(self, "API-ключ", f"Не удалось сохранить ключ в хранилище: {type(exc).__name__}")
             return
+        if key != previous:
+            self._reset_limits()
         self.refresh_key_status()
+        if key != previous:
+            self.key_status.setText(self.key_status.text() + ". Лимиты не синхронизированы — нажмите «Проверить ключ»")
 
     def _delete_key(self) -> None:
+        if self._key_change_blocked():
+            return
         answer = QMessageBox.question(self, "API-ключ", "Удалить сохранённый API-ключ из хранилища Windows?")
         if answer == QMessageBox.StandardButton.Yes:
             secrets.delete_api_key()
+            self._reset_limits()
             self.refresh_key_status()
 
     def _test_key(self) -> None:
-        key = self.key_edit.text().strip() or secrets.get_api_key()
+        typed = self.key_edit.text().strip()
+        key = typed or secrets.get_api_key()
         if not key:
             QMessageBox.information(self, "API-ключ", "Введите ключ или сохраните его перед проверкой.")
             return
@@ -211,17 +238,25 @@ class SettingsPage(QWidget):
         def done(outcome):
             ok, message, rate = outcome
             self.btn_test_key.setEnabled(True)
-            if rate is not None:
+            # Лимиты записываются, только если проверен именно сохранённый ключ (на момент ответа)
+            is_saved_key = key == secrets.get_api_key()
+            if is_saved_key and not self.state.is_running:
                 state = self.state.repo.get_rate_state()
                 state.count_request()
-                state.merge(rate)
+                if rate is not None:
+                    state.merge(rate)
                 self.state.repo.save_rate_state(state)
                 self.state.rate_changed.emit(state)
             text = message
-            if rate and rate.limit is not None:
-                text += f". Лимит: {rate.remaining if rate.remaining is not None else '?'} из {rate.limit}"
+            if rate is not None and rate.limit is not None:
+                remaining = rate.remaining if rate.remaining is not None else "?"
+                text += f". Лимит по данным AbuseIPDB: {remaining} из {rate.limit}"
                 if rate.reset_at:
                     text += f", сброс {format_epoch_local(rate.reset_at)}"
+            elif ok:
+                text += ". AbuseIPDB не вернул сведения о лимите — «Не синхронизировано»"
+            if ok and not is_saved_key:
+                text += " (ключ не сохранён)"
             self.key_status.setText(("✔ " if ok else "✖ ") + text)
 
         def failed(message: str):
@@ -248,6 +283,7 @@ class SettingsPage(QWidget):
         s.demo_mode = self.demo.isChecked()
         s.theme = self.theme.currentData()
         s.country_language = self.language.currentData()
+        s.auto_open_results = self.auto_open.isChecked()
         self.state.save_settings()
         if theme_changed:
             self._apply_theme(s.theme)

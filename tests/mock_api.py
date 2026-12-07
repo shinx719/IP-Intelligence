@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import random
 import time
 from collections import defaultdict
 
@@ -38,7 +39,9 @@ def full_data(ip: str) -> dict:
 
 
 class MockAbuseIPDB:
-    def __init__(self, *, daily_limit: int = 1000, latency: float = 0.0, send_rate_headers: bool = True):
+    def __init__(self, *, daily_limit: int = 1000, latency: float = 0.0, send_rate_headers: bool = True,
+                 jitter: float = 0.0):
+        self.jitter = jitter  # случайная задержка ПОСЛЕ списания лимита: ответы приходят не по порядку
         self.daily_limit = daily_limit
         self.remaining = daily_limit
         self.latency = latency
@@ -89,10 +92,13 @@ class MockAbuseIPDB:
                              "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(self.reset_at)},
                 )
             self.remaining -= 1
+            headers = self.rate_headers()
+            if self.jitter:
+                await asyncio.sleep(random.uniform(0, self.jitter))
             data = self.data_overrides.get(ip, full_data(ip))
             if "verbose" not in request.query:
                 data = {k: v for k, v in data.items() if k not in ("reports", "countryName")}
-            return web.json_response({"data": data}, headers=self.rate_headers())
+            return web.json_response({"data": data}, headers=headers)
         finally:
             self.in_flight -= 1
 

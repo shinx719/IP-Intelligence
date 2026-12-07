@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from app import __app_name__, __version__
 from app.core.paths import assets_dir
 from app.core.timeutil import format_epoch_local
-from app.database.repository import RateState
+from app.database.repository import RateState, SessionStatus
 from app.ui.check_page import CheckPage
 from app.ui.history_page import HistoryPage
 from app.ui.results_page import ResultsPage
@@ -29,6 +29,8 @@ from app.ui.state import AppState
 from app.ui.stats_page import StatsPage
 from app.ui.theme import apply_theme
 from app.ui.widgets import NavButton
+
+RESULTS_PAGE = 1
 
 NAV = [
     ("", "Проверка IP"),
@@ -74,6 +76,9 @@ class MainWindow(QMainWindow):
         state.rate_changed.connect(self.update_rate)
         state.settings_changed.connect(self._on_settings_changed)
         state.log_message.connect(self.show_status)
+        state.run_started.connect(self._on_run_started)
+        state.run_finished.connect(self._on_run_finished)
+        self._run_origin_page: int | None = None
         self.statusBar().showMessage("Готово")
         self.navigate(0)
         self.update_rate(state.rate_state())
@@ -151,19 +156,16 @@ class MainWindow(QMainWindow):
             self.limit_value.setText("Демо-режим")
             self.limit_hint.setText("Запросы к API не отправляются, лимит не расходуется")
             return
-        if rate.remaining is not None and rate.limit is not None:
-            self.limit_value.setText(f"{rate.remaining} / {rate.limit}")
-        elif rate.remaining is not None:
-            self.limit_value.setText(str(rate.remaining))
-        elif rate.limit is not None:
-            self.limit_value.setText(f"? / {rate.limit}")
-        else:
-            self.limit_value.setText("неизвестно")
         hints = [f"Запросов сегодня (UTC): {rate.used_today}"]
-        if rate.reset_at:
-            hints.append(f"Сброс: {format_epoch_local(rate.reset_at)}")
-        if rate.remaining is None:
-            hints.append("Обновится после первого запроса")
+        if not rate.synced:
+            # Нет свежих данных от AbuseIPDB — устаревшие значения не показываются
+            self.limit_value.setText("Не синхронизировано")
+            hints.append("Обновится по заголовкам AbuseIPDB после запроса или «Проверить ключ»")
+        else:
+            limit = f" / {rate.limit}" if rate.limit is not None else ""
+            self.limit_value.setText(f"{rate.remaining}{limit}")
+            if rate.reset_at:
+                hints.append(f"Сброс: {format_epoch_local(rate.reset_at)}")
         self.limit_hint.setText("\n".join(hints))
 
     def _on_settings_changed(self) -> None:
@@ -176,6 +178,25 @@ class MainWindow(QMainWindow):
             button.restyle()
         self.results_page.model.refresh_all()
         self.stats_page.refresh()
+
+    def _on_run_started(self, session_id: int) -> None:
+        self._run_origin_page = self.stack.currentIndex()
+
+    def _on_run_finished(self, session_id: int, status: str) -> None:
+        """После успешной проверки открывает её результаты — без модальных окон.
+
+        Не срабатывает при паузе, остановке, ошибке или исчерпании лимита, а также если во время
+        проверки пользователь ушёл в другой раздел (его работа не прерывается).
+        """
+        origin, self._run_origin_page = self._run_origin_page, None
+        if status != SessionStatus.COMPLETED or not self.state.settings.auto_open_results:
+            return
+        if origin is None or self.stack.currentIndex() != origin or origin == RESULTS_PAGE:
+            return
+        if self.state.current_session_id != session_id:
+            self.state.load_session(session_id)
+        self.results_page.refresh_now()
+        self.navigate(RESULTS_PAGE)
 
     def _continue_session(self, session_id: int) -> None:
         self.navigate(0)

@@ -33,6 +33,7 @@ MAX_LOG_LINES = 300
 
 class IpInput(QPlainTextEdit):
     files_dropped = Signal(list)
+    submit_requested = Signal()  # Ctrl+Enter
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -44,6 +45,14 @@ class IpInput(QPlainTextEdit):
             "Пример:\n185.220.101.1\n8.8.8.8:53\n[2606:4700:4700::1111]:443\n"
             "Dec 7 12:30:45 sshd[811]: Failed password for root from 45.33.32.156 port 22"
         )
+
+    def keyPressEvent(self, event) -> None:
+        ctrl = event.modifiers() & Qt.KeyboardModifier.ControlModifier
+        if ctrl and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):  # Enter и Enter цифрового блока
+            event.accept()
+            self.submit_requested.emit()
+            return
+        super().keyPressEvent(event)
 
     def dragEnterEvent(self, event) -> None:
         if event.mimeData().hasUrls():
@@ -147,6 +156,8 @@ class CheckPage(QWidget):
         controls = QHBoxLayout()
         self.btn_start = accent(QPushButton("Запустить проверку"))
         self.btn_start.clicked.connect(self._start)
+        self.btn_start.setToolTip("Ctrl+Enter в поле ввода")
+        self.input.submit_requested.connect(self._start_from_shortcut)
         self.btn_pause = QPushButton("Пауза")
         self.btn_pause.clicked.connect(self.state.pause)
         self.btn_resume = QPushButton("Продолжить")
@@ -292,6 +303,10 @@ class CheckPage(QWidget):
                 "Проверка остановится при исчерпании лимита; очередь сохранится."
             )
         self.summary_details.setText("\n".join(details))
+
+    def _start_from_shortcut(self) -> None:
+        if self.btn_start.isEnabled():
+            self._start()
 
     def _start(self) -> None:
         if self.state.is_running:

@@ -26,6 +26,8 @@ class AppState(QObject):
     log_message = Signal(str)
     run_state_changed = Signal(str)  # running / paused / <итоговый статус>
     history_changed = Signal()
+    run_started = Signal(int)  # id сессии
+    run_finished = Signal(int, str)  # (id сессии, итоговый статус)
 
     def __init__(self, settings: Settings, db_path: Path):
         super().__init__()
@@ -91,10 +93,11 @@ class AppState(QObject):
             demo=session.demo,
         )
         worker = CheckWorker(self.db_path, session_id, config, api_key)
-        worker.progress.connect(self.progress)
-        worker.result.connect(self.result_updated)
-        worker.rate.connect(self.rate_changed)
-        worker.log_message.connect(self.log_message)
+        # Сигналы потока ставятся в очередь; после закрытия окна (БД закрыта) они отбрасываются
+        worker.progress.connect(self._relay(self.progress))
+        worker.result.connect(self._relay(self.result_updated))
+        worker.rate.connect(self._relay(self.rate_changed))
+        worker.log_message.connect(self._relay(self.log_message))
         worker.state.connect(self._on_worker_state)
         worker.completed.connect(self._on_worker_completed)
         self.worker = worker
@@ -102,6 +105,7 @@ class AppState(QObject):
         if self.current_session_id != session_id:
             self.load_session(session_id)
         worker.start()
+        self.run_started.emit(session_id)
         self.run_state_changed.emit(SessionStatus.RUNNING)
         self.history_changed.emit()
         return None
@@ -118,11 +122,21 @@ class AppState(QObject):
         if self.worker:
             self.worker.stop()
 
+    def _relay(self, signal):
+        def forward(*args):
+            if not self.closed:
+                signal.emit(*args)
+        return forward
+
     def _on_worker_state(self, status: str) -> None:
+        if self.closed:
+            return
         self.paused = status == SessionStatus.PAUSED
         self.run_state_changed.emit(status)
 
     def _on_worker_completed(self, status: str, message: str) -> None:
+        if self.closed:
+            return
         worker = self.worker
         self.worker = None
         self.paused = False
@@ -132,6 +146,8 @@ class AppState(QObject):
         self.log_message.emit(message)
         self.run_state_changed.emit(status)
         self.history_changed.emit()
+        if worker is not None:
+            self.run_finished.emit(worker.session_id, status)
 
     def shutdown(self, timeout_ms: int = 15000) -> None:
         self.closed = True

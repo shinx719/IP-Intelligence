@@ -77,12 +77,35 @@ class RateState:
             self.day, self.used_today = today, 0
         self.used_today += 1
 
+    @property
+    def synced(self) -> bool:
+        """Есть актуальный остаток лимита, полученный от AbuseIPDB."""
+        return self.remaining is not None
+
+    def _same_window(self, info) -> bool:
+        """Ответ относится к тому же лимитному окну, что и сохранённое состояние."""
+        if self.remaining is None or self.limit is None:
+            return False
+        if info.limit is not None and info.limit != self.limit:
+            return False  # другой тариф/аккаунт
+        if info.reset_at is not None and self.reset_at is not None and info.reset_at != self.reset_at:
+            return False
+        now = utc_now()
+        if self.reset_at is not None and self.reset_at <= now.timestamp():
+            return False
+        return self.day in (None, now.date().isoformat())
+
     def merge(self, info) -> None:
-        """Учитывает заголовки лимитов ответа API (объект с limit/remaining/reset_at/retry_after)."""
+        """Учитывает заголовки лимитов ответа API (объект с limit/remaining/reset_at/retry_after).
+
+        Параллельные ответы приходят в произвольном порядке: в пределах одного окна лимита
+        остаток может только уменьшаться, поэтому берётся минимум.
+        """
+        same_window = self._same_window(info)
         if info.limit is not None:
             self.limit = info.limit
         if info.remaining is not None:
-            self.remaining = info.remaining
+            self.remaining = min(self.remaining, info.remaining) if same_window else info.remaining
         if info.reset_at is not None:
             self.reset_at = info.reset_at
         elif info.retry_after is not None and info.remaining == 0:
@@ -285,9 +308,16 @@ class Repository:
         if state.day != today:
             state.used_today = 0
             state.day = today
+            if state.reset_at is None:
+                state.remaining = None  # время сброса неизвестно — вчерашний остаток устарел
         if state.reset_at is not None and state.reset_at <= utc_now().timestamp():
             state.remaining = None  # лимит уже сброшен, фактический остаток неизвестен
         return state
+
+    def reset_rate_state(self) -> None:
+        """Сброс сведений о лимите (смена или удаление API-ключа)."""
+        with self.conn:
+            self.conn.execute("DELETE FROM api_state")
 
     def save_rate_state(self, state: RateState) -> None:
         values = {

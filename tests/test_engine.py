@@ -217,3 +217,38 @@ async def test_demo_mode_no_cache_no_rate_state(db_file):
     assert all(r.demo for r in repo.session_results(sid))
     assert repo.cache_size() == 0
     assert repo.get_rate_state().used_today == 0
+
+
+def test_rate_merge_out_of_order_and_new_window():
+    from app.api.ratelimit import RateLimitInfo
+    from app.database.repository import RateState
+
+    state = RateState(day=utc_now().date().isoformat())
+    state.merge(RateLimitInfo(limit=5000, remaining=4990))
+    state.merge(RateLimitInfo(limit=5000, remaining=4988))
+    state.merge(RateLimitInfo(limit=5000, remaining=4989))  # опоздавший параллельный ответ
+    assert state.remaining == 4988
+    state.merge(RateLimitInfo(limit=10000, remaining=9999))  # другой тариф/аккаунт
+    assert (state.limit, state.remaining) == (10000, 9999)
+    state.reset_at = utc_now().timestamp() - 1  # окно лимита закончилось
+    state.merge(RateLimitInfo(limit=10000, remaining=10000))
+    assert state.remaining == 10000
+
+
+async def test_parallel_out_of_order_responses_keep_true_remaining(db_file, mock_api):
+    mock_api.daily_limit = mock_api.remaining = 7500  # произвольный тариф, не 1000
+    mock_api.jitter = 0.05
+    sid = new_session(db_file, IPS)
+    assert await run_engine(db_file, sid, mock_api, concurrency=5) == SessionStatus.COMPLETED
+    state = Repository.open(db_file).get_rate_state()
+    assert (state.limit, state.remaining) == (7500, 7500 - len(IPS))
+
+
+def test_reset_rate_state(db_file):
+    from app.database.repository import RateState
+
+    repo = Repository.open(db_file)
+    repo.save_rate_state(RateState(limit=1000, remaining=5, used_today=3, day=utc_now().date().isoformat()))
+    repo.reset_rate_state()
+    state = repo.get_rate_state()
+    assert state.limit is None and state.remaining is None and state.used_today == 0 and not state.synced

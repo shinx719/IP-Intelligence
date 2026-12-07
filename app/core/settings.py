@@ -22,6 +22,7 @@ class Settings:
     theme: str = "dark"
     country_language: str = "ru"
     demo_mode: bool = False
+    auto_open_results: bool = True
     hidden_columns: list[str] = field(default_factory=list)
 
     def validated(self) -> "Settings":
@@ -31,6 +32,7 @@ class Settings:
         self.concurrency = _clamp(self.concurrency, 1, MAX_CONCURRENCY, MAX_CONCURRENCY)
         self.verbose = bool(self.verbose)
         self.demo_mode = bool(self.demo_mode)
+        self.auto_open_results = bool(self.auto_open_results)
         if self.theme not in ("dark", "light"):
             self.theme = "dark"
         if self.country_language not in ("ru", "en"):

@@ -38,6 +38,7 @@ from app.ui.results_model import (
     ScoreDelegate,
     flag_icon,
 )
+from app.ui.scrollbar import install_hit_scrollbars
 from app.ui.state import AppState
 from app.ui.theme import colors
 from app.ui.widgets import page_header
@@ -137,6 +138,7 @@ class ResultsPage(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(30)
         self.table.setItemDelegateForColumn(SCORE_COL, ScoreDelegate(self.table))
+        install_hit_scrollbars(self.table)  # широкий hitbox, ScrollPerPixel, Shift + колесо
         header = self.table.horizontalHeader()
         header.setSectionsMovable(False)
         header.setStretchLastSection(False)
@@ -208,7 +210,20 @@ class ResultsPage(QWidget):
         if not self._filter_refresh.isActive():
             self._filter_refresh.start()
 
+    def refresh_now(self) -> None:
+        """Немедленная пересортировка и обновление фильтров (например, после завершения проверки)."""
+        self._resort.stop()
+        self._filter_refresh.stop()
+        self._rebuild_filter_options()
+        self._refresh_view()
+
+    def _user_is_scrolling(self) -> bool:
+        return self.table.horizontalScrollBar().isSliderDown() or self.table.verticalScrollBar().isSliderDown()
+
     def _refresh_view(self) -> None:
+        if self._user_is_scrolling():  # не перестраивать таблицу под перетаскиваемым бегунком
+            self._resort.start()
+            return
         self.proxy.invalidate()
         self._update_count()
 
@@ -217,6 +232,9 @@ class ResultsPage(QWidget):
         self._rebuild_filter_options()
 
     def _rebuild_filter_options(self) -> None:
+        if self._user_is_scrolling():
+            self._filter_refresh.start()
+            return
         results = self.model.results()
         lang = self.state.lang
         checked = [r for r in results if r.is_checked]
